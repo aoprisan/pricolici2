@@ -1,23 +1,27 @@
-/// SCSI and SAT structures. The T10 documents could not be read while this was written. "SNTL" is
-/// NVM Express: SCSI Translation Reference 1.5 (2015-06-24), a public document that lists the
-/// SPC-4 and SBC-3 fields by name. The byte offsets were found in at least two of the Linux
-/// kernel, sg3_utils and smartmontools, for the SPC-4, SBC-3 and SAT-3 structures cited below.
-/// See OPEN_QUESTIONS.md. All integers are big-endian.
+/// SCSI and SAT structures. "SPC-3" is the draft ISO/IEC 14776-453 (T10/08-309r0, July 2008), read
+/// in full for these tables. "SNTL" is NVM Express: SCSI Translation Reference 1.5
+/// (2015-06-24). Other T10 documents are cited by number and are proposals, not
+/// standards. The SPC-4, SBC-3 and SAT-3 texts could not be read; what is cited from them alone was
+/// found in at least two of the Linux kernel, sg3_utils and smartmontools. See
+/// OPEN_QUESTIONS.md. "Seagate" is the SCSI Commands Reference Manual, 100293068 Rev. L (2020-11),
+/// a vendor document that follows SPC-6 and SBC-4. All integers are big-endian.
 namespace pricolici.scsi
 
 /// Standard INQUIRY data: the part that every device must return.
 pub const INQUIRY_SIZE: u64 = 36
 
-/// Standard INQUIRY data. SPC-4, "Standard INQUIRY data"; SNTL Table 6-1.
+/// Standard INQUIRY data. SPC-3 Table 81; SNTL Table 6-1.
 @derive(Eq, Show)
 pub struct Inquiry {
     /// Byte 0 bits 7:5. Zero means that the logical unit is there.
     pub qualifier: u8
-    /// Byte 0 bits 4:0. 00h is a direct access block device, 14h a host-managed zoned one.
+    /// Byte 0 bits 4:0. 00h is a direct access block device (SPC-3 Table 83), 14h a
+    /// host-managed zoned one (T10/BSR INCITS 536 Revision 1).
     pub device_type: u8
     /// Byte 1 bit 7 (RMB).
     pub removable: bool
-    /// Byte 2: the SPC version claimed, as sent. For example 06h is SPC-4.
+    /// Byte 2: the SPC version claimed, as sent. For example 06h is SPC-4
+    /// (Seagate Table 74).
     pub version: u8
     /// Byte 3 bits 3:0.
     pub response_format: u8
@@ -64,7 +68,7 @@ priv fn page_end(raw: [u8], code: u8) -> u64 fails { pricolici.DecodeError } {
     end
 }
 
-/// Supported VPD Pages page (00h). SPC-4; SNTL Table 6-2.
+/// Supported VPD Pages page (00h). SPC-3 Table 330; SNTL Table 6-2.
 @derive(Eq, Show)
 pub struct SupportedPages {
     /// Bytes 4 onwards: the page codes, in the order sent.
@@ -83,7 +87,7 @@ pub fn SupportedPages.has(p: SupportedPages, code: u8) -> bool {
     false
 }
 
-/// Unit Serial Number page (80h). SPC-4; SNTL Table 6-3.
+/// Unit Serial Number page (80h). SPC-3 Table 331; SNTL Table 6-3.
 @derive(Eq, Show)
 pub struct UnitSerial {
     /// Bytes 4 onwards (PRODUCT SERIAL NUMBER).
@@ -95,7 +99,7 @@ pub fn UnitSerial.decode(raw: [u8]) -> UnitSerial fails { pricolici.DecodeError 
     UnitSerial { serial: pricolici.RawText { raw: raw[4..end].to_vec() } }
 }
 
-/// How a designator is written. SPC-4, designation descriptor byte 0 bits 3:0; SNTL Table 6-5.
+/// How a designator is written. SPC-3 Table 295, byte 0 bits 3:0; SNTL Table 6-5.
 @derive(Copy, Eq, Show)
 pub enum CodeSet {
     /// 1h
@@ -107,7 +111,7 @@ pub enum CodeSet {
     Unknown(u8)
 }
 
-/// What a designator names. SPC-4, designation descriptor byte 1 bits 5:4.
+/// What a designator names. SPC-3 Table 296, byte 1 bits 5:4.
 @derive(Copy, Eq, Show)
 pub enum Association {
     /// 0h
@@ -119,7 +123,8 @@ pub enum Association {
     Unknown(u8)
 }
 
-/// The kind of a designator. SPC-4, designation descriptor byte 1 bits 3:0.
+/// The kind of a designator. SPC-3 Table 297, byte 1 bits 3:0. SPC-3 ends at 8h; 9h is
+/// from SPC-4 and Ah from SPC-5.
 @derive(Copy, Eq, Show)
 pub enum DesignatorType {
     VendorSpecific
@@ -136,7 +141,7 @@ pub enum DesignatorType {
     Unknown(u8)
 }
 
-/// One designation descriptor.
+/// One designation descriptor. SPC-3 Table 294 calls it an identification descriptor.
 @derive(Eq, Show)
 pub struct Designator {
     /// Byte 0 bits 3:0.
@@ -145,13 +150,14 @@ pub struct Designator {
     pub association: Association
     /// Byte 1 bits 3:0.
     pub kind: DesignatorType
-    /// Byte 0 bits 7:4, as sent, if byte 1 bit 7 (PIV) says that it is valid.
+    /// Byte 0 bits 7:4, as sent. SPC-3 7.6.3.1: valid only if byte 1 bit 7 (PIV) is set and
+    /// the association is a target port or a target device, and reserved otherwise.
     pub protocol: pricolici.Reported<u8>
     /// Bytes 4 onwards, as many as byte 3 says.
     pub data: Vec<u8>
 }
 
-/// Device Identification page (83h). SPC-4; SNTL Table 6-4.
+/// Device Identification page (83h). SPC-3 Table 293; SNTL Table 6-4.
 @derive(Eq, Show)
 pub struct DeviceIdentification { pub designators: Vec<Designator> }
 
@@ -164,6 +170,13 @@ pub fn DeviceIdentification.decode(raw: [u8]) -> DeviceIdentification fails { pr
         let size = raw[at + 3].to_u64()
         let stop = at + 4 + size
         if stop > end { fail .BadLength { at: at + 3, declared: size } }
+        let association: Association = match (raw[at + 1] >> 4) & 3 {
+            0 => .LogicalUnit
+            1 => .TargetPort
+            2 => .TargetDevice
+            n => .Unknown(n)
+        }
+        let has_protocol = raw[at + 1] & 0x80 != 0 && (association is .TargetPort || association is .TargetDevice)
         designators.push(Designator {
             code_set: match raw[at] & 0x0f {
                 1 => .Binary
@@ -171,12 +184,7 @@ pub fn DeviceIdentification.decode(raw: [u8]) -> DeviceIdentification fails { pr
                 3 => .Utf8
                 n => .Unknown(n)
             }
-            association: match (raw[at + 1] >> 4) & 3 {
-                0 => .LogicalUnit
-                1 => .TargetPort
-                2 => .TargetDevice
-                n => .Unknown(n)
-            }
+            association
             kind: match raw[at + 1] & 0x0f {
                 0 => .VendorSpecific
                 1 => .T10VendorId
@@ -191,7 +199,7 @@ pub fn DeviceIdentification.decode(raw: [u8]) -> DeviceIdentification fails { pr
                 10 => .Uuid
                 n => .Unknown(n)
             }
-            protocol: if raw[at + 1] & 0x80 == 0 { .NotReported } else { .Value(raw[at] >> 4) }
+            protocol: if has_protocol { .Value(raw[at] >> 4) } else { .NotReported }
             data: raw[at + 4..stop].to_vec()
         })
         at = stop
@@ -199,7 +207,7 @@ pub fn DeviceIdentification.decode(raw: [u8]) -> DeviceIdentification fails { pr
     DeviceIdentification { designators }
 }
 
-/// Medium rotation rate. SBC-3, Block Device Characteristics page, bytes 4 and 5.
+/// Medium rotation rate. T10/07-472r0 Table 132 (for SBC-3), bytes 4 and 5.
 @derive(Copy, Eq, Show)
 pub enum RotationRate {
     /// 0000h
@@ -212,7 +220,8 @@ pub enum RotationRate {
     Unknown(u16)
 }
 
-/// Block Device Characteristics page (B1h). SBC-3; SNTL Table 6-12.
+/// Block Device Characteristics page (B1h). T10/07-472r0 Table 131 (for SBC-3); Seagate
+/// Table 509; SNTL Table 6-12.
 @derive(Copy, Eq, Show)
 pub struct BlockCharacteristics {
     /// Bytes 4 and 5.
@@ -220,13 +229,13 @@ pub struct BlockCharacteristics {
     /// Byte 7 bits 3:0, as sent: 0 not reported, 1 for 5.25, 2 for 3.5, 3 for 2.5
     /// and 4 for 1.8 inches, 5 for less than 1.8 inches.
     pub form_factor: u8
-    /// Byte 8 bits 5:4 (ZONED), as sent: 0 not reported, 1 host-aware, 2 managed.
+    /// Byte 8 bits 5:4 (ZONED, Seagate Table 515), as sent: 0 not reported, 1 host-aware, 2 managed.
     pub zoned: u8
 }
 
 pub fn BlockCharacteristics.decode(raw: [u8]) -> BlockCharacteristics fails { pricolici.DecodeError } {
     let end = page_end(raw, 0xb1)?
-    // The page length is always 3Ch (SNTL Table 6-12).
+    // The page length is always 3Ch (T10/07-472r0 Table 131, SNTL Table 6-12).
     if end < 64 { fail .BadLength { at: 2, declared: end - 4 } }
     BlockCharacteristics {
         rotation: match std.bytes.load_u16_be(raw, 4) {

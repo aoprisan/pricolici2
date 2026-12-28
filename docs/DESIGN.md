@@ -64,6 +64,11 @@ given so far covers the topic. There is no verdict, no preferred source and no r
 It resolves the path, and refuses `/dev`, `/proc`, `/sys` and anything that is not a regular file before it
 opens anything. Files over 1 MiB are refused too. Exit status: 0 done, 1 bad input, 2 bad command line.
 
+## Reference documents
+
+The specifications and vendor manuals are listed in [OPEN_QUESTIONS.md](../OPEN_QUESTIONS.md). None is
+copied into this repository.
+
 ## Reference sources
 
 Used for facts only; no code is copied. Licences as stated in each project on 2026-12-28.

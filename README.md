@@ -43,8 +43,10 @@ Short or malformed input gives a `pricolici.DecodeError`. Reserved values are ke
 | SCSI/SAT decoders | yes; all but READ CAPACITY compared by hand with sg3_utils | **no** |
 | `DriveFacts`, `pricolici-dump` | yes | **no** |
 
-The ATA and SCSI specifications themselves could not be read. Those offsets come from public
-implementations that agree with each other. [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) has the details.
+The SCSI offsets were checked against a public draft of SPC-3, T10 proposals and a Seagate manual. The
+ATA specification could not be read, so those offsets come from public implementations that agree with each
+other, and partly from Seagate manuals.
+[OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) has the details.
 
 ## pricolici-dump
 
@@ -69,3 +71,7 @@ just all
 ```
 
 The rules for contributors are in [CLAUDE.md](CLAUDE.md).
+
+## Licence
+
+[MIT](LICENSE).

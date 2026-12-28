@@ -3,7 +3,8 @@ namespace pricolici.scsi
 /// Length of READ CAPACITY(16) parameter data.
 pub const CAPACITY_SIZE: u64 = 32
 
-/// READ CAPACITY(16) parameter data. SBC-3; SNTL Table 6-27.
+/// READ CAPACITY(16) parameter data. T10/08-356r5 Table 47 (for SBC-3, which renamed TPE and TPRZ
+/// to LBPME and LBPRZ); Seagate 100293068 Rev. L Table 134; SNTL Table 6-27.
 @derive(Copy, Eq, Show)
 pub struct Capacity16 {
     /// Bytes 0 to 7 (RETURNED LOGICAL BLOCK ADDRESS): the last block, not the number of blocks.
@@ -39,7 +40,8 @@ pub fn Capacity16.decode(raw: [u8]) -> Capacity16 fails { pricolici.DecodeError 
     }
 }
 
-/// The number of blocks. `.None` if the last block is FFFFFFFFFFFFFFFFh, which SNTL Table 6-27
+/// The number of blocks up to the last one reported. On a host-managed zoned device that can be less
+/// than the whole device (Seagate 100293068 Rev. L Table 135, RC BASIS). `.None` if the last block is FFFFFFFFFFFFFFFFh, which SNTL Table 6-27
 /// uses for "too large to say".
 pub fn Capacity16.blocks(c: Capacity16) -> Option<u64> {
     if c.last_block == std.u64.MAX { .None } else { .Some(c.last_block + 1) }

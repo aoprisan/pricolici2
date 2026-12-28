@@ -2,7 +2,9 @@
 /// below come from the tables that smartmontools and the Linux kernel name as their sources:
 /// "ACS-4" is T13/BSR INCITS 529 Revision 20 (2017-10-26), Table 55; "ACS-3" is T13/2161-D
 /// Revision 5 (2013-10-28), Tables 45 and 50. Every offset here was found in at least two of
-/// smartmontools, hdparm, openSeaChest and the kernel. See OPEN_QUESTIONS.md.
+/// smartmontools, hdparm, openSeaChest and the kernel. Two vendor documents list the same words:
+/// Seagate BarraCuda Product Manual, 100817550 Rev. M, Table 7, and Seagate Exos SATA Product
+/// Manual, 210048100 Rev. E, Table 26. See OPEN_QUESTIONS.md.
 namespace pricolici.ata
 
 /// Length of IDENTIFY DEVICE data and of the SMART structures: one 512-byte block.

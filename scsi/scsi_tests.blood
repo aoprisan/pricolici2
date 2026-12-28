@@ -121,6 +121,13 @@ test "device identification" {
         assert (try DeviceIdentification.decode([0u8, 0x83, 0, 6, 1, 3, 0, 0, 1, 3])) == .Err(.BadLength { at: 2, declared: 6 })
         let odd = DeviceIdentification.decode([0u8, 0x83, 0, 5, 0x0f, 0x3f, 0, 1, 0xaa])?.designators
         assert odd[0].kind == .Unknown(15) && odd[0].code_set == .Unknown(15) && odd[0].association == .Unknown(3)
+        // SPC-3 7.6.3.1: with PIV set, the protocol still counts for ports and devices only.
+        for a in 0..4 {
+            let flags = 0x80 | (a << 4).to_u8() | 3
+            let one = DeviceIdentification.decode([0u8, 0x83, 0, 5, 0x61, flags, 0, 1, 0xaa])?.designators
+            assert (one[0].protocol == .Value(6)) == (a == 1 || a == 2)
+            assert (one[0].protocol is .NotReported) == (a == 0 || a == 3)
+        }
     }
 }
 
@@ -166,7 +173,9 @@ test "fixed sense data" {
         let old = Sense.decode(raw)?
         assert old.deferred && old.information is .NotReported
         raw[2] = 0x0f
-        assert Sense.decode(raw)?.key == .Unknown(15)
+        assert Sense.decode(raw)?.key is .Completed
+        raw[2] = 0x0c
+        assert Sense.decode(raw)?.key == .Unknown(12)
         raw[0] = 0x7f
         assert (try Sense.decode(raw)) == .Err(.Mismatch { at: 0, want: 0x70, got: 0x7f })
     }

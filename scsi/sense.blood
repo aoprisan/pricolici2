@@ -3,7 +3,8 @@ namespace pricolici.scsi
 /// Bytes that both sense formats need before anything else can be read.
 pub const SENSE_HEADER: u64 = 8
 
-/// SPC-4, sense key. Fixed format byte 2 bits 3:0, descriptor format byte 1 bits 3:0.
+/// SPC-3 Table 27, sense key. "Seagate" is the SCSI Commands Reference Manual, 100293068
+/// Rev. L (2020-11), which follows SPC-6 and SBC-4. Fixed format byte 2 bits 3:0, descriptor format byte 1 bits 3:0.
 @derive(Copy, Eq, Show)
 pub enum SenseKey {
     NoSense
@@ -20,7 +21,9 @@ pub enum SenseKey {
     AbortedCommand
     VolumeOverflow
     Miscompare
-    /// Ch (once EQUAL, now obsolete) and Fh (COMPLETED).
+    /// Fh. Reserved in SPC-3; from Seagate, "Sense key descriptions".
+    Completed
+    /// Ch, which is obsolete.
     Unknown(u8)
 }
 
@@ -32,7 +35,7 @@ pub enum SenseFormat {
     Descriptor
 }
 
-/// One sense data descriptor, as sent.
+/// One sense data descriptor, as sent. SPC-3 Table 14.
 @derive(Eq, Show)
 pub struct SenseDescriptor {
     /// Byte 0 (DESCRIPTOR TYPE).
@@ -42,7 +45,9 @@ pub struct SenseDescriptor {
 }
 
 /// ATA registers that a SAT layer returned for an ATA PASS-THROUGH command. SAT-3, ATA
-/// Status Return descriptor (type 09h), or the fixed format sense data that stands in for it.
+/// Status Return descriptor (type 09h; T10/08-344r2 Table 108), or the fixed format sense data
+/// that stands in for it. T10/08-344r2 Tables 110 and 111 give the fixed format too, but with the
+/// three LBA bytes in the opposite order. The order below is that of current Linux and sg3_utils.
 /// The fixed format has no room for the high bytes of the count and the LBA.
 @derive(Copy, Eq, Show)
 pub struct AtaRegisters {
@@ -73,7 +78,7 @@ pub struct KeySpecific {
     pub value: u16
 }
 
-/// Sense data in either format. SPC-4, "Sense data".
+/// Sense data in either format. SPC-3 Tables 13 (descriptor) and 26 (fixed).
 @derive(Eq, Show)
 pub struct Sense {
     pub format: SenseFormat
@@ -89,7 +94,7 @@ pub struct Sense {
     /// INFORMATION, if its VALID bit is set. Fixed bytes 3 to 6 and byte 0 bit 7;
     /// descriptor type 00h, bytes 4 to 11 and byte 2 bit 7.
     pub information: pricolici.Reported<u64>
-    /// The three SENSE KEY SPECIFIC bytes, if the first has bit 7 (SKSV) set. Fixed bytes
+    /// The three SENSE KEY SPECIFIC bytes (SPC-3 Tables 20 to 23), if the first has bit 7 (SKSV) set. Fixed bytes
     /// 15 to 17; descriptor type 02h, bytes 4 to 6.
     pub key_specific: pricolici.Reported<KeySpecific>
     /// Every descriptor, known or not. Always empty in fixed format.
@@ -118,6 +123,7 @@ priv fn sense_key(raw: u8) -> SenseKey {
         0xb => .AbortedCommand
         0xd => .VolumeOverflow
         0xe => .Miscompare
+        0xf => .Completed
         n => .Unknown(n)
     }
 }
@@ -225,7 +231,7 @@ pub fn Sense.decode(raw: [u8]) -> Sense fails { pricolici.DecodeError } {
     if code < 0x72 { decode_fixed(raw, end, truncated) } else { decode_descriptors(raw, end, truncated)? }
 }
 
-/// PROGRESS INDICATION, in parts of 65,536: for example of a format or a sanitize. It is
+/// PROGRESS INDICATION (SPC-3 Table 22), in parts of 65,536: for example of a format or a sanitize. It is
 /// the value of `key_specific`, and there only with the keys NO SENSE and NOT READY.
 pub fn Sense.progress(s: Sense) -> Option<u16> {
     if !(s.key is .NoSense || s.key is .NotReady) { return .None }
