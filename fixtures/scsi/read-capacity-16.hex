@@ -1,0 +1,17 @@
+pricolici-fixture 1
+kind: synthetic
+structure: scsi read capacity 16
+source: hand-built from the SPC-4, SBC-3 and SAT-3 layouts that the Linux kernel, sg3_utils and smartmontools agree on
+redacted: none
+size: 32
+
+# last block
+0000: 01 02 03 04 05 06 07 07
+# 4096-byte blocks
+0008: 00 00 10 00
+# PROT_EN, P_TYPE 1
+000c: 03
+# P_I_EXPONENT 2, 8 blocks per physical block
+000d: 23
+# LBPME, LBPRZ, lowest aligned 0102h
+000e: c1 02

@@ -1,0 +1,54 @@
+namespace pricolici.scsi
+
+/// Length of READ CAPACITY(16) parameter data.
+pub const CAPACITY_SIZE: u64 = 32
+
+/// READ CAPACITY(16) parameter data. SBC-3; SNTL Table 6-27.
+@derive(Copy, Eq, Show)
+pub struct Capacity16 {
+    /// Bytes 0 to 7 (RETURNED LOGICAL BLOCK ADDRESS): the last block, not the number of blocks.
+    pub last_block: u64
+    /// Bytes 8 to 11 (LOGICAL BLOCK LENGTH), in bytes, without protection information.
+    pub block_bytes: u32
+    /// Byte 12 bit 0 (PROT_EN).
+    pub protection_enabled: bool
+    /// Byte 12 bits 3:1 (P_TYPE), as sent. If protection is enabled, 0, 1 and 2 stand for
+    /// types 1, 2 and 3.
+    pub protection_field: u8
+    /// Byte 13 bits 3:0: there are two to this power logical blocks in a physical block.
+    pub physical_exponent: u8
+    /// Byte 14 bit 7 (LBPME): unmapping of blocks is managed.
+    pub unmap_managed: bool
+    /// Byte 14 bit 6 (LBPRZ): unmapped blocks read as zeros.
+    pub unmapped_reads_zero: bool
+    /// Bytes 14 bits 5:0 and 15 (LOWEST ALIGNED LOGICAL BLOCK ADDRESS).
+    pub lowest_aligned_block: u16
+}
+
+pub fn Capacity16.decode(raw: [u8]) -> Capacity16 fails { pricolici.DecodeError } {
+    if raw.len() < CAPACITY_SIZE { fail .Short { need: CAPACITY_SIZE, got: raw.len() } }
+    Capacity16 {
+        last_block: std.bytes.load_u64_be(raw, 0)
+        block_bytes: std.bytes.load_u32_be(raw, 8)
+        protection_enabled: raw[12] & 1 != 0
+        protection_field: (raw[12] >> 1) & 7
+        physical_exponent: raw[13] & 0x0f
+        unmap_managed: raw[14] & 0x80 != 0
+        unmapped_reads_zero: raw[14] & 0x40 != 0
+        lowest_aligned_block: std.bytes.load_u16_be(raw, 14) & 0x3fff
+    }
+}
+
+/// The number of blocks. `.None` if the last block is FFFFFFFFFFFFFFFFh, which SNTL Table 6-27
+/// uses for "too large to say".
+pub fn Capacity16.blocks(c: Capacity16) -> Option<u64> {
+    if c.last_block == std.u64.MAX { .None } else { .Some(c.last_block + 1) }
+}
+
+/// The capacity in bytes. `.None` if the number of blocks or the block length is unknown.
+pub fn Capacity16.size_bytes(c: Capacity16) -> Option<pricolici.Counter128> {
+    let blocks = c.blocks() ?? { return .None }
+    if c.block_bytes == 0 { return .None }
+    let wide = std.u64.mul_wide(blocks, c.block_bytes.to_u64())
+    .Some(pricolici.Counter128 { lo: wide.lo, hi: wide.hi })
+}

@@ -1,0 +1,241 @@
+/// SCSI and SAT structures. The T10 documents could not be read while this was written. "SNTL" is
+/// NVM Express: SCSI Translation Reference 1.5 (2015-06-24), a public document that lists the
+/// SPC-4 and SBC-3 fields by name. The byte offsets were found in at least two of the Linux
+/// kernel, sg3_utils and smartmontools, for the SPC-4, SBC-3 and SAT-3 structures cited below.
+/// See OPEN_QUESTIONS.md. All integers are big-endian.
+namespace pricolici.scsi
+
+/// Standard INQUIRY data: the part that every device must return.
+pub const INQUIRY_SIZE: u64 = 36
+
+/// Standard INQUIRY data. SPC-4, "Standard INQUIRY data"; SNTL Table 6-1.
+@derive(Eq, Show)
+pub struct Inquiry {
+    /// Byte 0 bits 7:5. Zero means that the logical unit is there.
+    pub qualifier: u8
+    /// Byte 0 bits 4:0. 00h is a direct access block device, 14h a host-managed zoned one.
+    pub device_type: u8
+    /// Byte 1 bit 7 (RMB).
+    pub removable: bool
+    /// Byte 2: the SPC version claimed, as sent. For example 06h is SPC-4.
+    pub version: u8
+    /// Byte 3 bits 3:0.
+    pub response_format: u8
+    /// Byte 4: how many bytes follow it, according to the device.
+    pub additional_length: u8
+    /// Byte 5 bit 0 (PROTECT): protection information is supported.
+    pub protect: bool
+    /// Byte 6 bit 6 (ENCSERV): it has an embedded enclosure service component.
+    pub enclosure_services: bool
+    /// Bytes 8 to 15 (T10 VENDOR IDENTIFICATION). A SAT layer says "ATA" here.
+    pub vendor: pricolici.RawText
+    /// Bytes 16 to 31.
+    pub product: pricolici.RawText
+    /// Bytes 32 to 35.
+    pub revision: pricolici.RawText
+}
+
+pub fn Inquiry.decode(raw: [u8]) -> Inquiry fails { pricolici.DecodeError } {
+    if raw.len() < INQUIRY_SIZE { fail .Short { need: INQUIRY_SIZE, got: raw.len() } }
+    // The device may say that it filled less than the whole buffer.
+    if raw[4].to_u64() + 5 < INQUIRY_SIZE { fail .BadLength { at: 4, declared: raw[4].to_u64() } }
+    Inquiry {
+        qualifier: raw[0] >> 5
+        device_type: raw[0] & 0x1f
+        removable: raw[1] & 0x80 != 0
+        version: raw[2]
+        response_format: raw[3] & 0x0f
+        additional_length: raw[4]
+        protect: raw[5] & 0x01 != 0
+        enclosure_services: raw[6] & 0x40 != 0
+        vendor: pricolici.RawText { raw: raw[8..16].to_vec() }
+        product: pricolici.RawText { raw: raw[16..32].to_vec() }
+        revision: pricolici.RawText { raw: raw[32..36].to_vec() }
+    }
+}
+
+/// Checks the 4-byte header of a VPD page, and returns where its contents end.
+/// Byte 1 is the page code, and bytes 2 and 3 are the number of bytes after the header.
+priv fn page_end(raw: [u8], code: u8) -> u64 fails { pricolici.DecodeError } {
+    if raw.len() < 4 { fail .Short { need: 4, got: raw.len() } }
+    if raw[1] != code { fail .Mismatch { at: 1, want: code.to_u64(), got: raw[1].to_u64() } }
+    let end = 4 + std.bytes.load_u16_be(raw, 2).to_u64()
+    if raw.len() < end { fail .Short { need: end, got: raw.len() } }
+    end
+}
+
+/// Supported VPD Pages page (00h). SPC-4; SNTL Table 6-2.
+@derive(Eq, Show)
+pub struct SupportedPages {
+    /// Bytes 4 onwards: the page codes, in the order sent.
+    pub pages: Vec<u8>
+}
+
+pub fn SupportedPages.decode(raw: [u8]) -> SupportedPages fails { pricolici.DecodeError } {
+    let end = page_end(raw, 0x00)?
+    SupportedPages { pages: raw[4..end].to_vec() }
+}
+
+pub fn SupportedPages.has(p: SupportedPages, code: u8) -> bool {
+    for page in p.pages {
+        if page == code { return true }
+    }
+    false
+}
+
+/// Unit Serial Number page (80h). SPC-4; SNTL Table 6-3.
+@derive(Eq, Show)
+pub struct UnitSerial {
+    /// Bytes 4 onwards (PRODUCT SERIAL NUMBER).
+    pub serial: pricolici.RawText
+}
+
+pub fn UnitSerial.decode(raw: [u8]) -> UnitSerial fails { pricolici.DecodeError } {
+    let end = page_end(raw, 0x80)?
+    UnitSerial { serial: pricolici.RawText { raw: raw[4..end].to_vec() } }
+}
+
+/// How a designator is written. SPC-4, designation descriptor byte 0 bits 3:0; SNTL Table 6-5.
+@derive(Copy, Eq, Show)
+pub enum CodeSet {
+    /// 1h
+    Binary
+    /// 2h
+    Ascii
+    /// 3h
+    Utf8
+    Unknown(u8)
+}
+
+/// What a designator names. SPC-4, designation descriptor byte 1 bits 5:4.
+@derive(Copy, Eq, Show)
+pub enum Association {
+    /// 0h
+    LogicalUnit
+    /// 1h
+    TargetPort
+    /// 2h
+    TargetDevice
+    Unknown(u8)
+}
+
+/// The kind of a designator. SPC-4, designation descriptor byte 1 bits 3:0.
+@derive(Copy, Eq, Show)
+pub enum DesignatorType {
+    VendorSpecific
+    T10VendorId
+    Eui64
+    Naa
+    RelativeTargetPort
+    TargetPortGroup
+    LogicalUnitGroup
+    Md5LogicalUnit
+    ScsiNameString
+    ProtocolSpecificPort
+    Uuid
+    Unknown(u8)
+}
+
+/// One designation descriptor.
+@derive(Eq, Show)
+pub struct Designator {
+    /// Byte 0 bits 3:0.
+    pub code_set: CodeSet
+    /// Byte 1 bits 5:4.
+    pub association: Association
+    /// Byte 1 bits 3:0.
+    pub kind: DesignatorType
+    /// Byte 0 bits 7:4, as sent, if byte 1 bit 7 (PIV) says that it is valid.
+    pub protocol: pricolici.Reported<u8>
+    /// Bytes 4 onwards, as many as byte 3 says.
+    pub data: Vec<u8>
+}
+
+/// Device Identification page (83h). SPC-4; SNTL Table 6-4.
+@derive(Eq, Show)
+pub struct DeviceIdentification { pub designators: Vec<Designator> }
+
+pub fn DeviceIdentification.decode(raw: [u8]) -> DeviceIdentification fails { pricolici.DecodeError } {
+    let end = page_end(raw, 0x83)?
+    let designators: Vec<Designator> = []
+    let at: u64 = 4
+    while at < end {
+        if end - at < 4 { fail .BadLength { at: 2, declared: end - 4 } }
+        let size = raw[at + 3].to_u64()
+        let stop = at + 4 + size
+        if stop > end { fail .BadLength { at: at + 3, declared: size } }
+        designators.push(Designator {
+            code_set: match raw[at] & 0x0f {
+                1 => .Binary
+                2 => .Ascii
+                3 => .Utf8
+                n => .Unknown(n)
+            }
+            association: match (raw[at + 1] >> 4) & 3 {
+                0 => .LogicalUnit
+                1 => .TargetPort
+                2 => .TargetDevice
+                n => .Unknown(n)
+            }
+            kind: match raw[at + 1] & 0x0f {
+                0 => .VendorSpecific
+                1 => .T10VendorId
+                2 => .Eui64
+                3 => .Naa
+                4 => .RelativeTargetPort
+                5 => .TargetPortGroup
+                6 => .LogicalUnitGroup
+                7 => .Md5LogicalUnit
+                8 => .ScsiNameString
+                9 => .ProtocolSpecificPort
+                10 => .Uuid
+                n => .Unknown(n)
+            }
+            protocol: if raw[at + 1] & 0x80 == 0 { .NotReported } else { .Value(raw[at] >> 4) }
+            data: raw[at + 4..stop].to_vec()
+        })
+        at = stop
+    }
+    DeviceIdentification { designators }
+}
+
+/// Medium rotation rate. SBC-3, Block Device Characteristics page, bytes 4 and 5.
+@derive(Copy, Eq, Show)
+pub enum RotationRate {
+    /// 0000h
+    NotReported
+    /// 0001h: for example solid state.
+    NonRotating
+    /// 0401h to FFFEh, in revolutions per minute.
+    Rpm(u16)
+    /// 0002h to 0400h and FFFFh are reserved.
+    Unknown(u16)
+}
+
+/// Block Device Characteristics page (B1h). SBC-3; SNTL Table 6-12.
+@derive(Copy, Eq, Show)
+pub struct BlockCharacteristics {
+    /// Bytes 4 and 5.
+    pub rotation: RotationRate
+    /// Byte 7 bits 3:0, as sent: 0 not reported, 1 for 5.25, 2 for 3.5, 3 for 2.5
+    /// and 4 for 1.8 inches, 5 for less than 1.8 inches.
+    pub form_factor: u8
+    /// Byte 8 bits 5:4 (ZONED), as sent: 0 not reported, 1 host-aware, 2 managed.
+    pub zoned: u8
+}
+
+pub fn BlockCharacteristics.decode(raw: [u8]) -> BlockCharacteristics fails { pricolici.DecodeError } {
+    let end = page_end(raw, 0xb1)?
+    // The page length is always 3Ch (SNTL Table 6-12).
+    if end < 64 { fail .BadLength { at: 2, declared: end - 4 } }
+    BlockCharacteristics {
+        rotation: match std.bytes.load_u16_be(raw, 4) {
+            0 => .NotReported
+            1 => .NonRotating
+            n if n > 0x0400 && n < 0xffff => .Rpm(n)
+            n => .Unknown(n)
+        }
+        form_factor: raw[7] & 0x0f
+        zoned: (raw[8] >> 4) & 3
+    }
+}

@@ -1,0 +1,19 @@
+pricolici-fixture 1
+kind: synthetic
+structure: scsi sense
+source: hand-built from the SPC-4, SBC-3 and SAT-3 layouts that the Linux kernel, sg3_utils and smartmontools agree on
+redacted: none
+size: 42
+
+# descriptor, current
+0000: 72
+# RECOVERED ERROR, 00h/1Dh
+0001: 01 00 1d
+# 34 more bytes
+0007: 22
+# ATA Status Return, 48-bit
+0008: 09 0c 01 04 0a 0b 0c 0d 0e 0f 10 11 40 51
+# information
+0016: 00 0a 80 00 01 02 03 04 05 06 07 08
+# sense key specific
+0022: 02 06 00 00 c0 12 34 00

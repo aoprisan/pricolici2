@@ -1,0 +1,233 @@
+namespace pricolici.scsi
+
+/// Bytes that both sense formats need before anything else can be read.
+pub const SENSE_HEADER: u64 = 8
+
+/// SPC-4, sense key. Fixed format byte 2 bits 3:0, descriptor format byte 1 bits 3:0.
+@derive(Copy, Eq, Show)
+pub enum SenseKey {
+    NoSense
+    RecoveredError
+    NotReady
+    MediumError
+    HardwareError
+    IllegalRequest
+    UnitAttention
+    DataProtect
+    BlankCheck
+    VendorSpecific
+    CopyAborted
+    AbortedCommand
+    VolumeOverflow
+    Miscompare
+    /// Ch (once EQUAL, now obsolete) and Fh (COMPLETED).
+    Unknown(u8)
+}
+
+@derive(Copy, Eq, Show)
+pub enum SenseFormat {
+    /// Response codes 70h and 71h.
+    Fixed
+    /// Response codes 72h and 73h.
+    Descriptor
+}
+
+/// One sense data descriptor, as sent.
+@derive(Eq, Show)
+pub struct SenseDescriptor {
+    /// Byte 0 (DESCRIPTOR TYPE).
+    pub kind: u8
+    /// Bytes 2 onwards, as many as byte 1 says.
+    pub data: Vec<u8>
+}
+
+/// ATA registers that a SAT layer returned for an ATA PASS-THROUGH command. SAT-3, ATA
+/// Status Return descriptor (type 09h), or the fixed format sense data that stands in for it.
+/// The fixed format has no room for the high bytes of the count and the LBA.
+@derive(Copy, Eq, Show)
+pub struct AtaRegisters {
+    /// Descriptor byte 2 bit 0; fixed byte 8 bit 7: the command was a 48-bit one.
+    pub extend: bool
+    /// Descriptor byte 3; fixed byte 3.
+    pub error: u8
+    /// Descriptor bytes 4 (high, counted only if `extend` is set) and 5; fixed byte 6.
+    pub count: u16
+    /// Descriptor bytes 10, 8, 6 (high, counted only if `extend` is set), 11, 9 and 7,
+    /// from most to least significant; fixed bytes 11, 10 and 9.
+    pub lba: u64
+    /// Descriptor byte 12; fixed byte 5.
+    pub device: u8
+    /// Descriptor byte 13; fixed byte 4.
+    pub status: u8
+    /// Fixed byte 8 bits 6 and 5: high bytes of the count or the LBA are missing here
+    /// and were not zero. Never set in descriptor format.
+    pub high_bytes_lost: bool
+}
+
+/// The SENSE KEY SPECIFIC bytes. What they mean depends on the sense key.
+@derive(Copy, Eq, Show)
+pub struct KeySpecific {
+    /// The first byte, with SKSV in bit 7.
+    pub flags: u8
+    /// The second and third bytes: a field pointer, a retry count or a progress indication.
+    pub value: u16
+}
+
+/// Sense data in either format. SPC-4, "Sense data".
+@derive(Eq, Show)
+pub struct Sense {
+    pub format: SenseFormat
+    /// Response codes 71h and 73h: it is about an earlier command.
+    pub deferred: bool
+    /// Fixed byte 2 bits 3:0; descriptor byte 1 bits 3:0.
+    pub key: SenseKey
+    /// ADDITIONAL SENSE CODE. Fixed byte 12; descriptor byte 2. Not reported if the
+    /// fixed data ends before it.
+    pub asc: pricolici.Reported<u8>
+    /// ADDITIONAL SENSE CODE QUALIFIER. Fixed byte 13; descriptor byte 3.
+    pub ascq: pricolici.Reported<u8>
+    /// INFORMATION, if its VALID bit is set. Fixed bytes 3 to 6 and byte 0 bit 7;
+    /// descriptor type 00h, bytes 4 to 11 and byte 2 bit 7.
+    pub information: pricolici.Reported<u64>
+    /// The three SENSE KEY SPECIFIC bytes, if the first has bit 7 (SKSV) set. Fixed bytes
+    /// 15 to 17; descriptor type 02h, bytes 4 to 6.
+    pub key_specific: pricolici.Reported<KeySpecific>
+    /// Every descriptor, known or not. Always empty in fixed format.
+    pub descriptors: Vec<SenseDescriptor>
+    /// The registers from the first complete ATA Status Return descriptor. In fixed format, only if
+    /// the sense code is 00h/1Dh, "ATA pass through information available"; the
+    /// information field then holds registers too, and is not reported.
+    pub ata: Option<AtaRegisters>
+    /// The device had more to say than fits here (ADDITIONAL SENSE LENGTH, byte 7).
+    pub truncated: bool
+}
+
+priv fn sense_key(raw: u8) -> SenseKey {
+    match raw & 0x0f {
+        0x0 => .NoSense
+        0x1 => .RecoveredError
+        0x2 => .NotReady
+        0x3 => .MediumError
+        0x4 => .HardwareError
+        0x5 => .IllegalRequest
+        0x6 => .UnitAttention
+        0x7 => .DataProtect
+        0x8 => .BlankCheck
+        0x9 => .VendorSpecific
+        0xa => .CopyAborted
+        0xb => .AbortedCommand
+        0xd => .VolumeOverflow
+        0xe => .Miscompare
+        n => .Unknown(n)
+    }
+}
+
+/// `d` is the descriptor from byte 2 on, so descriptor byte n is `d[n - 2]`.
+priv fn ata_from_descriptor(d: [u8]) -> Option<AtaRegisters> {
+    if d.len() < 12 { return .None }
+    let extend = d[0] & 1 != 0
+    let count = d[3].to_u64()
+    let lba = d[9].to_u64() << 16 | d[7].to_u64() << 8 | d[5].to_u64()
+    if extend {
+        count = count | d[2].to_u64() << 8
+        lba = lba | d[8].to_u64() << 40 | d[6].to_u64() << 32 | d[4].to_u64() << 24
+    }
+    .Some(AtaRegisters {
+        extend
+        error: d[1]
+        count: count.to_u16()
+        lba
+        device: d[10]
+        status: d[11]
+        high_bytes_lost: false
+    })
+}
+
+priv fn decode_fixed(raw: [u8], end: u64, truncated: bool) -> Sense {
+    let is_ata = end > 13 && raw[12] == 0x00 && raw[13] == 0x1d
+    Sense {
+        format: .Fixed
+        deferred: raw[0] & 1 != 0
+        key: sense_key(raw[2])
+        asc: if end > 12 { .Value(raw[12]) } else { .NotReported }
+        ascq: if end > 13 { .Value(raw[13]) } else { .NotReported }
+        information: if raw[0] & 0x80 == 0 || is_ata { .NotReported } else { .Value(std.bytes.load_u32_be(raw, 3).to_u64()) }
+        key_specific: if end > 17 && raw[15] & 0x80 != 0 { .Value(KeySpecific { flags: raw[15], value: std.bytes.load_u16_be(raw, 16) }) } else { .NotReported }
+        descriptors: []
+        ata: if !is_ata { .None } else {
+            .Some(AtaRegisters {
+                extend: raw[8] & 0x80 != 0
+                error: raw[3]
+                count: raw[6].to_u16()
+                lba: raw[11].to_u64() << 16 | raw[10].to_u64() << 8 | raw[9].to_u64()
+                device: raw[5]
+                status: raw[4]
+                high_bytes_lost: raw[8] & 0x60 != 0
+            })
+        }
+        truncated
+    }
+}
+
+priv fn decode_descriptors(raw: [u8], end: u64, truncated: bool) -> Sense fails { pricolici.DecodeError } {
+    let descriptors: Vec<SenseDescriptor> = []
+    let information: pricolici.Reported<u64> = .NotReported
+    let key_specific: pricolici.Reported<KeySpecific> = .NotReported
+    let ata: Option<AtaRegisters> = .None
+    let at: u64 = SENSE_HEADER
+    while at < end {
+        // A descriptor cut off by a short buffer is left out; one that does not fit in the length
+        // the device gave is an error.
+        if end - at < 2 {
+            if truncated { break }
+            fail .BadLength { at: 7, declared: raw[7].to_u64() }
+        }
+        let size = raw[at + 1].to_u64()
+        let stop = at + 2 + size
+        if stop > end {
+            if truncated { break }
+            fail .BadLength { at: at + 1, declared: size }
+        }
+        let kind = raw[at]
+        if kind == 0x00 && size >= 10 && raw[at + 2] & 0x80 != 0 && information is .NotReported {
+            information = .Value(std.bytes.load_u64_be(raw, at + 4))
+        }
+        if kind == 0x02 && size >= 5 && raw[at + 4] & 0x80 != 0 && key_specific is .NotReported {
+            key_specific = .Value(KeySpecific { flags: raw[at + 4], value: std.bytes.load_u16_be(raw, at + 5) })
+        }
+        if kind == 0x09 && ata is .None { ata = ata_from_descriptor(raw[at + 2..stop]) }
+        descriptors.push(SenseDescriptor { kind, data: raw[at + 2..stop].to_vec() })
+        at = stop
+    }
+    Sense {
+        format: .Descriptor
+        deferred: raw[0] & 1 != 0
+        key: sense_key(raw[1])
+        asc: .Value(raw[2])
+        ascq: .Value(raw[3])
+        information
+        key_specific
+        descriptors
+        ata
+        truncated
+    }
+}
+
+/// Decodes sense data. Bytes past the length the device gives (byte 7) are ignored, since sense
+/// buffers are often larger than the data.
+pub fn Sense.decode(raw: [u8]) -> Sense fails { pricolici.DecodeError } {
+    if raw.len() < SENSE_HEADER { fail .Short { need: SENSE_HEADER, got: raw.len() } }
+    let code = raw[0] & 0x7f
+    if code < 0x70 || code > 0x73 { fail .Mismatch { at: 0, want: 0x70, got: code.to_u64() } }
+    let declared = SENSE_HEADER + raw[7].to_u64()
+    let truncated = declared > raw.len()
+    let end = if truncated { raw.len() } else { declared }
+    if code < 0x72 { decode_fixed(raw, end, truncated) } else { decode_descriptors(raw, end, truncated)? }
+}
+
+/// PROGRESS INDICATION, in parts of 65,536: for example of a format or a sanitize. It is
+/// the value of `key_specific`, and there only with the keys NO SENSE and NOT READY.
+pub fn Sense.progress(s: Sense) -> Option<u16> {
+    if !(s.key is .NoSense || s.key is .NotReady) { return .None }
+    if s.key_specific is .Value(k) { .Some(k.value) } else { .None }
+}

@@ -1,0 +1,15 @@
+pricolici-fixture 1
+kind: synthetic
+structure: scsi vpd b1h
+source: hand-built from the SPC-4, SBC-3 and SAT-3 layouts that the Linux kernel, sg3_utils and smartmontools agree on
+redacted: none
+size: 64
+
+# page B1h, 60 bytes
+0000: 00 b1 00 3c
+# 7200 rpm
+0004: 1c 20
+# 2.5 inch
+0007: 03
+# ZONED 2
+0008: 20

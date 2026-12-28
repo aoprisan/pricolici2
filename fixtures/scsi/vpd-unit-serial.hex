@@ -1,0 +1,12 @@
+pricolici-fixture 1
+kind: synthetic
+structure: scsi vpd 80h
+source: hand-built from the SPC-4, SBC-3 and SAT-3 layouts that the Linux kernel, sg3_utils and smartmontools agree on
+redacted: none
+size: 24
+
+# page 80h, 20 bytes
+0000: 00 80 00 14
+# serial, right-aligned
+0004: 20 20 20 20 20 20 53 59 4e 54 48 2d 53 43 53 49
+0014: 2d 30 30 31

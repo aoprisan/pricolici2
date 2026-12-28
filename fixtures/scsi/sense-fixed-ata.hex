@@ -1,0 +1,21 @@
+pricolici-fixture 1
+kind: synthetic
+structure: scsi sense
+source: hand-built from the SPC-4, SBC-3 and SAT-3 layouts that the Linux kernel, sg3_utils and smartmontools agree on
+redacted: none
+size: 18
+
+# fixed, current, VALID
+0000: f0
+# RECOVERED ERROR
+0002: 01
+# error, status, device, count
+0003: 04 51 40 07
+# 10 more bytes
+0007: 0a
+# extend, count and LBA high bytes lost
+0008: e0
+# LBA low, mid, high
+0009: 11 22 33
+# ATA pass through information available
+000c: 00 1d
