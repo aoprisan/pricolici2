@@ -1,0 +1,292 @@
+/// ATA structures. The T13 documents could not be read while this was written, so the citations
+/// below come from the tables that smartmontools and the Linux kernel name as their sources:
+/// "ACS-4" is T13/BSR INCITS 529 Revision 20 (2017-10-26), Table 55; "ACS-3" is T13/2161-D
+/// Revision 5 (2013-10-28), Tables 45 and 50. Every offset here was found in at least two of
+/// smartmontools, hdparm, openSeaChest and the kernel. See OPEN_QUESTIONS.md.
+namespace pricolici.ata
+
+/// Length of IDENTIFY DEVICE data and of the SMART structures: one 512-byte block.
+pub const SECTOR_SIZE: u64 = 512
+
+/// What kind of device answered. ACS-4, Table 55, word 0.
+@derive(Copy, Eq, Show)
+pub enum DeviceKind {
+    /// Bit 15 is clear.
+    Ata
+    /// The whole word is 848Ah.
+    CompactFlash
+    /// Bit 15 is set: this is IDENTIFY PACKET DEVICE data. Only the strings, the checksum
+    /// and the feature words mean the same as in IDENTIFY DEVICE data.
+    Atapi
+}
+
+/// Checksum state. ACS-4, Table 55, word 255 (bytes 510 and 511).
+@derive(Copy, Eq, Show)
+pub enum Checksum {
+    /// The signature A5h is present and all 512 bytes add up to zero modulo 256.
+    Valid
+    /// The signature is present, and the bytes add up to `sum` instead.
+    Invalid { sum: u8 }
+    /// Byte 510 holds `signature`, not A5h: the device supplies no checksum.
+    NotReported { signature: u8 }
+}
+
+/// Nominal media rotation rate. ACS-4, Table 55, word 217.
+@derive(Copy, Eq, Show)
+pub enum RotationRate {
+    /// 0000h
+    NotReported
+    /// 0001h: for example solid state.
+    NonRotating
+    /// 0401h to FFFEh, in revolutions per minute.
+    Rpm(u16)
+    /// 0002h to 0400h and FFFFh are reserved.
+    Unknown(u16)
+}
+
+/// State of a feature set that has a "supported" bit and an "enabled" bit.
+@derive(Copy, Eq, Show)
+pub enum Feature {
+    /// The words that hold the bits are not marked as valid.
+    NotReported
+    Unsupported
+    /// Supported; the device does not say whether it is enabled.
+    Supported
+    Disabled
+    Enabled
+}
+
+/// Time for a SECURITY ERASE UNIT command. ACS-4, Table 55, words 89 and 90.
+@derive(Copy, Eq, Show)
+pub enum EraseTime {
+    Minutes(u32)
+    /// The field holds its largest value, which means longer than this.
+    MoreThanMinutes(u32)
+}
+
+/// Security feature set. ACS-4, Table 55, word 128.
+@derive(Eq, Show)
+pub struct Security {
+    /// The whole word.
+    pub raw: u16
+    /// Bit 1.
+    pub enabled: bool
+    /// Bit 2.
+    pub locked: bool
+    /// Bit 3.
+    pub frozen: bool
+    /// Bit 4: too many wrong passwords.
+    pub count_expired: bool
+    /// Bit 5.
+    pub enhanced_erase: bool
+    /// Bit 8: the master password capability is Maximum, not High.
+    pub level_maximum: bool
+    /// Word 89, as `erase_time` reads it.
+    pub erase_time: pricolici.Reported<EraseTime>
+    /// Word 90, as `erase_time` reads it.
+    pub enhanced_erase_time: pricolici.Reported<EraseTime>
+}
+
+/// Sanitize Device feature set. ACS-4, Table 55, word 59.
+@derive(Copy, Eq, Show)
+pub struct SanitizeSupport {
+    /// The whole word.
+    pub raw: u16
+    /// Bit 13 (CRYPTO SCRAMBLE EXT).
+    pub crypto_scramble: bool
+    /// Bit 14 (OVERWRITE EXT).
+    pub overwrite: bool
+    /// Bit 15 (BLOCK ERASE EXT).
+    pub block_erase: bool
+    /// Bit 10 (SANITIZE ANTIFREEZE LOCK EXT), from ACS-3.
+    pub antifreeze_lock: bool
+}
+
+/// IDENTIFY DEVICE data. ACS-4, Table 55. A word is two bytes, low byte first.
+@derive(Eq, Show)
+pub struct IdentifyDevice {
+    /// Word 0.
+    pub kind: DeviceKind
+    /// Words 10 to 19. As with all ATA strings, the bytes of each word are swapped back.
+    pub serial: pricolici.RawText
+    /// Words 23 to 26.
+    pub firmware: pricolici.RawText
+    /// Words 27 to 46.
+    pub model: pricolici.RawText
+    /// Words 60 and 61: addressable sectors for 28-bit commands.
+    /// Unsupported if word 49 bit 9 (LBA) is clear.
+    pub sectors_28: pricolici.Reported<u32>
+    /// Words 100 to 103: addressable sectors for 48-bit commands. Unsupported if
+    /// word 83 bit 10 is clear.
+    pub sectors_48: pricolici.Reported<u64>
+    /// Words 230 to 233: extended number of addressable sectors. Unsupported if word 69
+    /// bit 3 is clear.
+    pub sectors_extended: pricolici.Reported<u64>
+    /// Words 117 and 118, which count 16-bit words, if word 106 bit 12 is set. Otherwise 512.
+    /// Not reported only if that size is zero.
+    pub logical_sector_bytes: pricolici.Reported<u64>
+    /// The logical size times two to the power of word 106 bits 3:0, if bit 13 is set.
+    pub physical_sector_bytes: pricolici.Reported<u64>
+    /// Word 217.
+    pub rotation: RotationRate
+    /// Words 128, 89 and 90. Unsupported if word 128 bit 0 is clear.
+    pub security: pricolici.Reported<Security>
+    /// Word 59. Unsupported if bit 12 is clear.
+    pub sanitize: pricolici.Reported<SanitizeSupport>
+    /// SMART: words 82 and 85, bit 0.
+    pub smart: Feature
+    /// Host Protected Area: words 82 and 85, bit 10. Obsolete since ACS-3.
+    pub host_protected_area: Feature
+    /// Device Configuration Overlay: word 83 bit 11. Obsolete since ACS-3.
+    pub device_configuration_overlay: Feature
+    /// Accessible Max Address Configuration: word 119 bit 8, from ACS-3.
+    pub accessible_max_address: Feature
+    /// Word 69 bit 4: the device encrypts all user data.
+    pub encrypts_all_data: bool
+    /// Word 169 bit 0: the TRIM function of DATA SET MANAGEMENT.
+    pub trim: bool
+    /// Words 108 to 111, with word 108 the most significant. Reported if word 87 bit 8 is set.
+    pub world_wide_name: pricolici.Reported<u64>
+    /// Word 255.
+    pub checksum: Checksum
+}
+
+priv fn word(raw: [u8], n: u64) -> u16 { std.bytes.load_u16_le(raw, n * 2) }
+
+priv fn quad(raw: [u8], n: u64) -> u64 { std.bytes.load_u64_le(raw, n * 2) }
+
+priv fn bit(w: u16, n: u64) -> bool { pricolici.has_bit(w.to_u64(), n) }
+
+/// Bits 15:14 are 01b in a word that is valid.
+priv fn marked_valid(w: u16) -> bool { w >> 14 == 1 }
+
+/// Words `from` to `to`, not including `to`, with the bytes of each word swapped.
+priv fn ata_string(raw: [u8], from: u64, to: u64) -> pricolici.RawText {
+    let out: Vec<u8> = []
+    for n in from..to {
+        out.push(raw[n * 2 + 1])
+        out.push(raw[n * 2])
+    }
+    pricolici.RawText { raw: out }
+}
+
+/// Sum of a 512-byte block modulo 256. Zero means that its checksum is right.
+priv fn block_sum(raw: [u8]) -> u8 {
+    let sum: u64 = 0
+    for i in 0..SECTOR_SIZE { sum += raw[i].to_u64() }
+    (sum & 0xff).to_u8()
+}
+
+/// ACS-4, Table 55, words 89 and 90. If bit 15 is set, bits 14:0 hold the time; otherwise
+/// bits 7:0 do. The unit is two minutes, and zero means not reported. FFFFh is taken
+/// as not reported too, as openSeaChest does.
+pub fn erase_time(w: u16) -> pricolici.Reported<EraseTime> {
+    let long = bit(w, 15)
+    let n = if long { (w & 0x7fff).to_u32() } else { (w & 0xff).to_u32() }
+    let top: u32 = if long { 0x7fff } else { 0xff }
+    if n == 0 || w == 0xffff { return .NotReported }
+    if n == top { .Value(.MoreThanMinutes((top - 1) * 2)) } else { .Value(.Minutes(n * 2)) }
+}
+
+priv fn two_bits(valid: bool, supported: bool, enabled_valid: bool, enabled: bool) -> Feature {
+    if !valid { return .NotReported }
+    if !supported { return .Unsupported }
+    if !enabled_valid { return .Supported }
+    if enabled { .Enabled } else { .Disabled }
+}
+
+priv fn one_bit(valid: bool, supported: bool) -> Feature { two_bits(valid, supported, false, false) }
+
+priv fn security(raw: [u8]) -> pricolici.Reported<Security> {
+    let w = word(raw, 128)
+    if w == 0xffff { return .NotReported }
+    if !bit(w, 0) { return .Unsupported }
+    .Value(Security {
+        raw: w
+        enabled: bit(w, 1)
+        locked: bit(w, 2)
+        frozen: bit(w, 3)
+        count_expired: bit(w, 4)
+        enhanced_erase: bit(w, 5)
+        level_maximum: bit(w, 8)
+        erase_time: erase_time(word(raw, 89))
+        enhanced_erase_time: if bit(w, 5) { erase_time(word(raw, 90)) } else { .Unsupported }
+    })
+}
+
+priv fn sanitize(w: u16) -> pricolici.Reported<SanitizeSupport> {
+    if w == 0xffff { return .NotReported }
+    if !bit(w, 12) { return .Unsupported }
+    .Value(SanitizeSupport {
+        raw: w
+        crypto_scramble: bit(w, 13)
+        overwrite: bit(w, 14)
+        block_erase: bit(w, 15)
+        antifreeze_lock: bit(w, 10)
+    })
+}
+
+pub fn IdentifyDevice.decode(raw: [u8]) -> IdentifyDevice fails { pricolici.DecodeError } {
+    if raw.len() < SECTOR_SIZE { fail .Short { need: SECTOR_SIZE, got: raw.len() } }
+    let w0 = word(raw, 0)
+    let w69 = word(raw, 69)
+    let w82 = word(raw, 82)
+    let w83 = word(raw, 83)
+    let w85 = word(raw, 85)
+    let w87 = word(raw, 87)
+    let w106 = word(raw, 106)
+    let w119 = word(raw, 119)
+    let supported_valid = marked_valid(w83)
+    let enabled_valid = marked_valid(w87)
+    let sizes_valid = marked_valid(w106)
+    let logical = if sizes_valid && bit(w106, 12) { std.bytes.load_u32_le(raw, 234).to_u64() * 2 } else { 512 }
+    let shift = if sizes_valid && bit(w106, 13) { (w106 & 0x0f).to_u64() } else { 0 }
+    let sum = block_sum(raw)
+    IdentifyDevice {
+        kind: if w0 == 0x848a { .CompactFlash } else if bit(w0, 15) { .Atapi } else { .Ata }
+        serial: ata_string(raw, 10, 20)
+        firmware: ata_string(raw, 23, 27)
+        model: ata_string(raw, 27, 47)
+        sectors_28: if bit(word(raw, 49), 9) { .Value(std.bytes.load_u32_le(raw, 120)) } else { .Unsupported }
+        sectors_48: if !supported_valid { .NotReported } else if bit(w83, 10) { .Value(quad(raw, 100)) } else { .Unsupported }
+        sectors_extended: if w69 == 0xffff { .NotReported } else if bit(w69, 3) { .Value(quad(raw, 230)) } else { .Unsupported }
+        logical_sector_bytes: if logical == 0 { .NotReported } else { .Value(logical) }
+        physical_sector_bytes: if logical == 0 { .NotReported } else { .Value(logical << shift) }
+        rotation: match word(raw, 217) {
+            0 => .NotReported
+            1 => .NonRotating
+            n if n > 0x0400 && n < 0xffff => .Rpm(n)
+            n => .Unknown(n)
+        }
+        security: security(raw)
+        sanitize: sanitize(word(raw, 59))
+        smart: two_bits(supported_valid, bit(w82, 0), enabled_valid, bit(w85, 0))
+        host_protected_area: two_bits(supported_valid, bit(w82, 10), enabled_valid, bit(w85, 10))
+        device_configuration_overlay: one_bit(supported_valid, bit(w83, 11))
+        accessible_max_address: one_bit(enabled_valid && bit(word(raw, 86), 15) && marked_valid(w119), bit(w119, 8))
+        encrypts_all_data: w69 != 0xffff && bit(w69, 4)
+        trim: word(raw, 169) != 0xffff && bit(word(raw, 169), 0)
+        world_wide_name: if !enabled_valid { .NotReported } else if !bit(w87, 8) { .Unsupported } else {
+            .Value(word(raw, 108).to_u64() << 48 | word(raw, 109).to_u64() << 32 | word(raw, 110).to_u64() << 16 | word(raw, 111).to_u64())
+        }
+        checksum: if raw[510] != 0xa5 { .NotReported { signature: raw[510] } } else if sum == 0 { .Valid } else { .Invalid { sum } }
+    }
+}
+
+/// The number of addressable logical sectors: the largest of the three fields.
+/// `.None` if none of them holds a number other than zero.
+pub fn IdentifyDevice.sectors(d: IdentifyDevice) -> Option<u64> {
+    let most: u64 = 0
+    if d.sectors_28 is .Value(n) { most = n.to_u64() }
+    if d.sectors_48 is .Value(n) && n > most { most = n }
+    if d.sectors_extended is .Value(n) && n > most { most = n }
+    if most == 0 { .None } else { .Some(most) }
+}
+
+/// `sectors` times the logical sector size, in bytes.
+pub fn IdentifyDevice.size_bytes(d: IdentifyDevice) -> Option<pricolici.Counter128> {
+    let count = d.sectors() ?? { return .None }
+    let .Value(size) = d.logical_sector_bytes else { return .None }
+    let wide = std.u64.mul_wide(count, size)
+    .Some(pricolici.Counter128 { lo: wide.lo, hi: wide.hi })
+}

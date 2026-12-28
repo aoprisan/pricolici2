@@ -1,0 +1,134 @@
+namespace pricolici.ata
+
+/// Entries in each SMART table.
+pub const SMART_SLOTS: u64 = 30
+
+/// One entry of the attribute table: 12 bytes. ATA-3 (X3T13/2008D Revision 7b) is the last
+/// standard to define it, and later ones make it vendor specific. The layout below is the one
+/// that smartmontools (from SFF-8035i Revision 2) and openSeaChest agree on.
+@derive(Copy, Eq, Show)
+pub struct SmartAttribute {
+    /// Position in the table, from 0. Unused entries are left out, so there can be gaps.
+    pub slot: u8
+    /// Entry byte 0. Its meaning is vendor specific.
+    pub id: u8
+    /// Entry bytes 1 and 2, little-endian.
+    pub flags: u16
+    /// Entry byte 3: normalized value, lower is worse.
+    pub current: u8
+    /// Entry byte 4: the lowest normalized value seen.
+    pub worst: u8
+    /// Entry bytes 5 to 10, as sent. Vendor specific.
+    pub raw: [u8; 6]
+    /// Entry byte 11, as sent. Reserved, though some vendors use it.
+    pub reserved: u8
+}
+
+/// Flag bit 0. Set: reaching the threshold predicts failure. Clear: it means age or wear.
+pub fn SmartAttribute.is_prefailure(a: SmartAttribute) -> bool { bit(a.flags, 0) }
+
+/// Flag bit 1. Set: updated in normal operation. Clear: only by off-line data collection.
+pub fn SmartAttribute.is_online(a: SmartAttribute) -> bool { bit(a.flags, 1) }
+
+/// The six raw bytes read as one little-endian number. Many attributes pack
+/// several numbers into these bytes, so this is not always a count.
+pub fn SmartAttribute.raw_u48(a: SmartAttribute) -> u64 {
+    let n: u64 = 0
+    for i in 0..6 { n = n | a.raw[i].to_u64() << (i * 8) }
+    n
+}
+
+/// How an attribute compares with its threshold.
+@derive(Copy, Eq, Show)
+pub enum AttributeState {
+    /// The threshold table has no entry for it.
+    NoThreshold
+    /// Above the threshold, or the threshold is 0, which ATA-3 defines as "always passing".
+    Passing
+    /// `worst` is at or below the threshold, and `current` is above it.
+    FailedInPast
+    /// `current` is at or below the threshold.
+    FailingNow
+}
+
+/// SMART READ DATA: the attribute table, bytes 2 to 361.
+@derive(Eq, Show)
+pub struct SmartData {
+    /// Bytes 0 and 1: structure revision, vendor specific.
+    pub revision: u16
+    /// Entries with a non-zero ID, in table order.
+    pub attributes: Vec<SmartAttribute>
+    /// Byte 511: whether all 512 bytes add up to zero modulo 256.
+    pub checksum_valid: bool
+}
+
+/// One entry of the threshold table.
+@derive(Copy, Eq, Show)
+pub struct SmartThreshold {
+    /// Position in the table, from 0.
+    pub slot: u8
+    /// Entry byte 0.
+    pub id: u8
+    /// Entry byte 1.
+    pub threshold: u8
+}
+
+/// SMART READ THRESHOLDS: the threshold table, bytes 2 to 361. Obsolete since ATA-4,
+/// and still sent by most drives.
+@derive(Eq, Show)
+pub struct SmartThresholds {
+    /// Bytes 0 and 1.
+    pub revision: u16
+    /// Entries with a non-zero ID, in table order.
+    pub thresholds: Vec<SmartThreshold>
+    /// Byte 511: whether all 512 bytes add up to zero modulo 256.
+    pub checksum_valid: bool
+}
+
+pub fn SmartData.decode(raw: [u8]) -> SmartData fails { pricolici.DecodeError } {
+    if raw.len() < SECTOR_SIZE { fail .Short { need: SECTOR_SIZE, got: raw.len() } }
+    let attributes: Vec<SmartAttribute> = []
+    for slot in 0..SMART_SLOTS {
+        let at = 2 + slot * 12
+        if raw[at] == 0 { continue }
+        attributes.push(SmartAttribute {
+            slot: slot.to_u8()
+            id: raw[at]
+            flags: std.bytes.load_u16_le(raw, at + 1)
+            current: raw[at + 3]
+            worst: raw[at + 4]
+            raw: [raw[at + 5], raw[at + 6], raw[at + 7], raw[at + 8], raw[at + 9], raw[at + 10]]
+            reserved: raw[at + 11]
+        })
+    }
+    SmartData { revision: word(raw, 0), attributes, checksum_valid: block_sum(raw) == 0 }
+}
+
+pub fn SmartThresholds.decode(raw: [u8]) -> SmartThresholds fails { pricolici.DecodeError } {
+    if raw.len() < SECTOR_SIZE { fail .Short { need: SECTOR_SIZE, got: raw.len() } }
+    let thresholds: Vec<SmartThreshold> = []
+    for slot in 0..SMART_SLOTS {
+        let at = 2 + slot * 12
+        if raw[at] == 0 { continue }
+        thresholds.push(SmartThreshold { slot: slot.to_u8(), id: raw[at], threshold: raw[at + 1] })
+    }
+    SmartThresholds { revision: word(raw, 0), thresholds, checksum_valid: block_sum(raw) == 0 }
+}
+
+/// The entry in the same slot if its ID matches, otherwise the first one with that ID.
+pub fn SmartThresholds.for_attribute(t: SmartThresholds, a: SmartAttribute) -> Option<SmartThreshold> {
+    let found: Option<SmartThreshold> = .None
+    for e in t.thresholds {
+        if e.id != a.id { continue }
+        if e.slot == a.slot { return .Some(e) }
+        if found is .None { found = .Some(e) }
+    }
+    found
+}
+
+pub fn SmartThresholds.state(t: SmartThresholds, a: SmartAttribute) -> AttributeState {
+    let e = t.for_attribute(a) ?? { return .NoThreshold }
+    if e.threshold == 0 { return .Passing }
+    if a.current <= e.threshold { return .FailingNow }
+    if a.worst <= e.threshold { .FailedInPast } else { .Passing }
+}

@@ -1,0 +1,68 @@
+pricolici-fixture 1
+kind: synthetic
+structure: ata identify device
+source: hand-built from the ATA layout that smartmontools, hdparm and openSeaChest agree on
+redacted: none
+size: 512
+
+# word 0: ATA device
+0000: 40 00
+# words 10 to 19: serial
+0014: 59 53 54 4e 2d 48 54 41 2d 41 30 30 31 30 20 20
+0024: 20 20 20 20
+# words 23 to 26: firmware
+002e: 46 41 31 30 32 2e 20 33
+# words 27 to 46: model
+0036: 52 50 43 49 4c 4f 43 49 20 49 59 53 54 4e 45 48
+0046: 49 54 20 43 54 41 20 41 49 44 4b 53 20 20 20 20
+0056: 20 20 20 20 20 20 20 20
+# word 49: LBA and DMA
+0062: 00 03
+# word 53: words 64 to 70 and 88 are valid
+006a: 06 00
+# word 59: sanitize: all three methods, antifreeze lock
+0076: 00 f4
+# words 60 and 61: 0FFFFFFFh sectors
+0078: ff ff ff 0f
+# word 69: extended sector count, encrypts all data
+008a: 18 00
+# word 80: major version
+00a0: f0 0f
+# word 82: HPA, security, SMART supported
+00a4: 03 04
+# word 83: valid; DCO, 48-bit
+00a6: 00 4c
+# word 84: valid; WWN
+00a8: 00 41
+# word 85: SMART enabled, HPA not
+00aa: 03 00
+# word 86: words 119 and 120 valid; DCO, 48-bit
+00ac: 00 8c
+# word 87: valid; WWN
+00ae: 00 41
+# word 89: erase time, 30 minutes
+00b2: 0f 00
+# word 90: enhanced erase time, 582 minutes
+00b4: 23 81
+# words 100 to 103: 030405060708h sectors
+00c8: 08 07 06 05 04 03 00 00
+# word 106: 8 logical per physical sector
+00d4: 03 60
+# words 108 to 111: WWN 51A2B3C4D5E6F708h (made up)
+00d8: a2 51 c4 b3 e6 d5 08 f7
+# word 119: valid; AMAC
+00ee: 00 41
+# word 120: valid
+00f0: 00 40
+# word 128: security status
+0100: 27 00
+# word 169: TRIM
+0152: 01 00
+# word 217: rotation rate
+01b2: 20 1c
+# words 230 to 233: 030405060709h sectors
+01cc: 09 07 06 05 04 03 00 00
+# byte 510: checksum signature
+01fe: a5
+# byte 511: checksum
+01ff: 19

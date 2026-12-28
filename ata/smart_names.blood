@@ -1,0 +1,22 @@
+namespace pricolici.ata
+
+/// HEURISTIC: the usual meaning of an attribute ID. No standard assigns these; every vendor may
+/// use an ID for something else, and the same ID differs between models. The table holds only
+/// the IDs that the default tables of smartmontools and openSeaChest both name, and says
+/// nothing about how to read the raw bytes. No decoder in this library uses it.
+pub fn heuristic_attribute_name(id: u8) -> Option<str> {
+    match id {
+        1 => .Some("read error rate")
+        3 => .Some("spin-up time")
+        4 => .Some("start/stop count")
+        5 => .Some("reallocated sectors")
+        7 => .Some("seek error rate")
+        9 => .Some("power-on time")
+        10 => .Some("spin retry count")
+        12 => .Some("power cycle count")
+        187 => .Some("reported uncorrectable errors")
+        194 => .Some("temperature")
+        197 => .Some("pending sectors")
+        _ => .None
+    }
+}
