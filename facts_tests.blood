@@ -71,6 +71,12 @@ test "not reported and unsupported stay apart" {
     let raw: Vec<u8> = Vec.filled(512, 0)
     let f = DriveFacts.new()
     assert f.capacity_bytes.is_empty()
+    // A block of zeros says nothing at all.
+    let z = DriveFacts.new()
+    z.add_ata_identify(ata.IdentifyDevice.decode(raw)?)
+    assert z.lock[0].value is .NotReported && supports(z, .AtaSecurityErase) == .Some(.NotReported)
+    // Word 83 marked as valid.
+    raw[167] = 0x40
     f.add_ata_identify(ata.IdentifyDevice.decode(raw)?)
     assert f.capacity_bytes[0].value is .NotReported
     assert f.media[0].value is .NotReported

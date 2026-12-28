@@ -5,7 +5,7 @@ namespace pricolici.fixture
 pub const MAX_SIZE: u64 = 1_048_576
 
 @derive(Copy, Eq, Show)
-pub enum Kind { Synthetic, Capture }
+pub enum Kind { Synthetic, Emulated, Capture }
 
 /// What is wrong with a fixture, and the 1-based line where it was noticed.
 @derive(Eq, Show)
@@ -83,13 +83,14 @@ pub fn parse(text: str) -> Fixture fails { BadFixture } {
     }
     let kind: Kind = match values[0] {
         "synthetic" => .Synthetic
+        "emulated" => .Emulated
         "capture" => .Capture
-        _ => fail BadFixture { line: last, why: "kind must be synthetic or capture" }
+        _ => fail BadFixture { line: last, why: "kind must be synthetic, emulated or capture" }
     }
     // Unlisted bytes read as zero in a synthetic fixture. In a capture that would
     // pass off invented bytes as real ones, so every byte must be listed.
-    if kind is .Capture && (gap || next != size) {
-        fail BadFixture { line: last, why: "a capture must list every byte" }
+    if !(kind is .Synthetic) && (gap || next != size) {
+        fail BadFixture { line: last, why: "only a synthetic fixture may leave bytes out" }
     }
     Fixture {
         kind
@@ -130,16 +131,18 @@ test "a synthetic fixture fills gaps with zero and a capture may not" {
     let rows = "0000: 01\n0003: 04\n"
     let want: Vec<u8> = [1, 0, 0, 4]
     assert parse(sample("synthetic", "4", rows))?.bytes == want
-    assert why(sample("capture", "4", rows)) == "8: a capture must list every byte"
-    assert why(sample("capture", "2", "0000: 01\n")) == "7: a capture must list every byte"
+    assert why(sample("capture", "4", rows)) == "8: only a synthetic fixture may leave bytes out"
+    assert why(sample("capture", "2", "0000: 01\n")) == "7: only a synthetic fixture may leave bytes out"
+    assert why(sample("emulated", "2", "0000: 01\n")) == "7: only a synthetic fixture may leave bytes out"
     assert why(sample("capture", "2", "0000: 01 02\n")) == "accepted"
+    assert parse(sample("emulated", "2", "0000: 01 02\n"))?.kind is .Emulated
 }
 
 test "rejects malformed fixtures" {
     assert why("") == "1: first line must be 'pricolici-fixture 1'"
     assert why("pricolici-fixture 1\nsize: 4\n") == "2: expected 'kind:'"
     assert why("pricolici-fixture 1\nkind: synthetic\n") == "2: missing 'structure:'"
-    assert why(sample("real", "0", "")) == "6: kind must be synthetic or capture"
+    assert why(sample("real", "0", "")) == "6: kind must be synthetic, emulated or capture"
     assert why(sample("synthetic", "x", "")) == "6: bad size"
     assert why(sample("synthetic", "1048577", "")) == "6: size is over 1 MiB"
     assert why(sample("synthetic", "4", "zz: 01\n")) == "7: bad offset"

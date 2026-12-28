@@ -42,13 +42,15 @@ calls the bytes after the normalized value, including `worst` and the raw value,
 |---|---|---|
 | NVMe command-specific status 12h | libnvme calls it "maximum namespace sanitize operations exceeded"; Base 2.4 Figure 104 gives that name to 3Ch, and calls 12h a firmware activation status | the specification |
 | ATA word 69, extended sector count | smartmontools' own word table and openSeaChest use bit 3; the size calculation in smartmontools tests bit 2; Seagate's manual says bit 3 | bit 3 |
-| ATA registers in fixed sense data | T10/08-344r2 Table 111 (2008) puts the highest LBA byte at 9 and the lowest at 11, and sg3_utils 2.10 as packaged prints them so; current sg3_utils, Linux 6.12 and smartmontools do the opposite | byte 9 is the lowest |
+| ATA registers in fixed sense data | T10/08-344r2 Table 111 (2008) puts the highest LBA byte at 9 and the lowest at 11, and sg3_utils 2.10 as packaged prints them so; current sg3_utils, Linux 6.12 and smartmontools do the opposite, and an emulated drive behind Linux 6.8 returned the log address it was asked for in byte 9 | byte 9 is the lowest |
 | ATA erase time words 89 and 90 of FFFFh | openSeaChest treats FFFFh as an invalid word; ACS-3 Tables A.41 and A.43 define it as more than 65532 minutes | the specification |
 
 ## Interpretations to confirm
 
 - An ATA response counts as incomplete if word 0 bit 2 or word 2 says so. ACS-3 says that both words are
   always valid, but not what applies if they disagree.
+- If word 83 is not marked as valid, a clear "supported" bit in words 49, 59, 69 or 128 counts as not reported. The
+  standard says so only for words 82 and 83. A drive or bridge that answers with zeros is the case in mind.
 - Words 59, 69, 128 and 169 of FFFFh count as not reported. ACS-3 defines no such value for them.
 - NVMe total capacity (TNVMCAP) of zero counts as a value only if the controller supports Namespace
   Management. The namespace capacity (NVMCAP) of zero always counts as not reported.
@@ -78,7 +80,7 @@ calls the bytes after the normalized value, including `worst` and the raw value,
 
 ## Real captures wanted
 
-No decoder has seen data from a real drive. The maintainer can make captures with the commands below. They only
+No decoder has seen data from a real drive, only from drives that QEMU emulates. The maintainer can make captures with the commands below. They only
 read. Replace the device names, and keep the files out of the repository until they are redacted.
 
 ```sh

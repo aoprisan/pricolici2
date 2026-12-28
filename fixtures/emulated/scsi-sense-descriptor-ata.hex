@@ -1,0 +1,8 @@
+pricolici-fixture 1
+kind: emulated
+structure: scsi sense data
+source: QEMU 8.2.2 ide-hd behind Linux 6.8 libata, sg3_utils 1.46, sg_raw -vvv, SMART RETURN STATUS
+redacted: none
+size: 22
+
+0000: 72 01 00 1d 00 00 00 0e 09 0c 00 00 00 00 00 00 00 4f 00 c2 00 50

@@ -17,14 +17,15 @@ size: 8
 ```
 
 - The first line and the five headers are required, in this order. No value may be empty.
-- `kind` is `synthetic` (built by hand from a spec) or `capture` (read from a real drive).
+- `kind` is `synthetic` (built by hand from a spec), `emulated` (read from a drive that QEMU emulates) or
+  `capture` (read from a real drive). Only the last kind says anything about real hardware.
 - `structure` names what the bytes are.
-- `source` is the spec and revision for a synthetic fixture. For a capture, it is the drive model, the
+- `source` is the spec and revision for a synthetic fixture. For the other two, it is the drive model, the
   tool and its version, and the command.
 - `redacted` lists what was replaced, and any checksum recomputed because of it, or says `none`.
 - `size` is the decimal length in bytes, at most 1 MiB.
 - Data rows are `offset: bytes`, both in hexadecimal. Offsets only go up and rows cannot overlap.
-- Bytes left out of a synthetic fixture are zero. A capture must list every byte, so that filler can
+- Bytes left out of a synthetic fixture are zero. The other kinds must list every byte, so that filler can
   never pass for real data.
 
 Redact serials, WWNs, EUI-64 and NGUIDs before a capture is committed.

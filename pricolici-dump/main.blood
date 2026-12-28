@@ -19,9 +19,10 @@ TYPE is one of:
   scsi-vpd         VPD page 00h, 80h, 83h or B1h
   scsi-capacity    READ CAPACITY(16) data (32 bytes)
   scsi-sense       sense data, fixed or descriptor format
+  scsi-sense-ata   the same, of an ATA PASS-THROUGH command
 
 facts puts together what several files of the same drive say. It does not
-take nvme-completion or scsi-sense, and needs ata-smart and ata-thresholds
+take nvme-completion or sense data, and needs ata-smart and ata-thresholds
 together.
 "
 
@@ -94,6 +95,7 @@ pub fn dump_one(kind: str, raw: [u8]) -> Doc fails { pricolici.DecodeError, Faul
         }
         "scsi-capacity" => dump_scsi_capacity(mut d, pricolici.scsi.Capacity16.decode(raw)?)
         "scsi-sense" => dump_scsi_sense(mut d, pricolici.scsi.Sense.decode(raw)?)
+        "scsi-sense-ata" => dump_scsi_sense(mut d, pricolici.scsi.Sense.decode_pass_through(raw)?)
         _ => fail Fault { msg: "unknown type: $kind", usage: true }
     }
     d

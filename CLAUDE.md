@@ -45,12 +45,13 @@ values out. It is the base for later drive diagnostics and erasure verification 
 
 ## Tests
 
-- Fixtures use the text format in `fixtures/README.md` and say whether they are synthetic or captured.
+- Fixtures use the text format in `fixtures/README.md` and say whether they are synthetic, emulated or captured.
   Never present a synthetic fixture as real.
 - Redact serials, WWNs, EUI-64 and NGUIDs before committing, and recompute the ATA checksum if redaction
   changes it.
 - Every decoder has a property test over arbitrary bytes at every length from 0 to full size.
 - Every multi-byte field has a boundary test using distinct byte values, so endianness mistakes show.
+- `tools/emulated` compares the decoders with the reference tools on drives that QEMU emulates.
 - Real captures are compared with `nvme-cli -o json`, `smartctl -j` and `sg3_utils` output.
 
 ## Phases

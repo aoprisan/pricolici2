@@ -103,6 +103,8 @@ test "a changed byte breaks the checksum, and no signature means not reported" {
 
 test "security bits are read one at a time" {
     let raw = fill(SECTOR_SIZE, 0)
+    assert IdentifyDevice.decode(raw)?.security is .NotReported
+    set(mut raw, 83, 0x4000)
     assert IdentifyDevice.decode(raw)?.security is .Unsupported
     for n in 1..16 {
         set(mut raw, 128, ((1u64 << n) | 1).to_u16())
@@ -120,6 +122,8 @@ test "security bits are read one at a time" {
 
 test "sanitize bits are read one at a time" {
     let raw = fill(SECTOR_SIZE, 0)
+    assert IdentifyDevice.decode(raw)?.sanitize is .NotReported
+    set(mut raw, 83, 0x4000)
     assert IdentifyDevice.decode(raw)?.sanitize is .Unsupported
     for n in 0..16 {
         set(mut raw, 59, ((1u64 << n) | 0x1000).to_u16())
@@ -187,7 +191,11 @@ test "feature words count only when marked valid" {
 test "sector sizes and capacity" {
     let raw = fill(SECTOR_SIZE, 0)
     let d = IdentifyDevice.decode(raw)?
-    assert d.sectors_28 is .Unsupported && d.sectors() is .None && d.size_bytes() is .None
+    assert d.sectors_28 is .NotReported && d.sectors_extended is .NotReported
+    assert d.sectors() is .None && d.size_bytes() is .None
+    set(mut raw, 83, 0x4000)
+    let v = IdentifyDevice.decode(raw)?
+    assert v.sectors_28 is .Unsupported && v.sectors_extended is .Unsupported
     assert d.logical_sector_bytes == .Value(512)
     set(mut raw, 49, 0x0200)
     assert IdentifyDevice.decode(raw)?.sectors_28 == .Value(0)

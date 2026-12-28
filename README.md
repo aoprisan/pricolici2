@@ -36,12 +36,15 @@ Short or malformed input gives a `pricolici.DecodeError`. Reserved values are ke
 
 ## What has been tested
 
-| Part | Synthetic data | Real hardware |
-|---|---|---|
-| NVMe decoders | yes; offsets checked against the specification text and libnvme | **no** |
-| ATA decoders | yes; IDENTIFY compared by hand with `hdparm --Istdin` | **no** |
-| SCSI/SAT decoders | yes; all but READ CAPACITY compared by hand with sg3_utils | **no** |
-| `DriveFacts`, `pricolici-dump` | yes | **no** |
+| Part | Synthetic data | Drives emulated by QEMU | Real hardware |
+|---|---|---|---|
+| NVMe decoders | yes; offsets checked against the specification text and libnvme | yes; Identify and SMART compared with nvme-cli | **no** |
+| ATA decoders | yes; IDENTIFY compared by hand with `hdparm --Istdin` | yes; compared with smartctl and hdparm | **no** |
+| SCSI/SAT decoders | yes; all but READ CAPACITY compared by hand with sg3_utils | yes; compared with sg3_utils | **no** |
+| `DriveFacts`, `pricolici-dump` | yes | the program only | **no** |
+
+[`tools/emulated`](tools/emulated/README.md) makes that comparison: more than 400 values from nine emulated drives.
+Emulated drives have no Security or Sanitize feature, so those parts are tested on synthetic data only.
 
 The SCSI offsets were checked against a public draft of SPC-3, T10 proposals and a Seagate manual. The
 ATA IDENTIFY offsets were checked against a public working draft of ACS-3 (2013), not the final standard or

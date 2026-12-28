@@ -1,6 +1,6 @@
 namespace pricolici_dump
 
-priv const TYPES: [str; 12] = ["nvme-id-ctrl", "nvme-id-ns", "nvme-smart", "nvme-sanitize", "nvme-completion", "ata-identify", "ata-smart", "ata-thresholds", "scsi-inquiry", "scsi-vpd", "scsi-capacity", "scsi-sense"]
+priv const TYPES: [str; 13] = ["nvme-id-ctrl", "nvme-id-ns", "nvme-smart", "nvme-sanitize", "nvme-completion", "ata-identify", "ata-smart", "ata-thresholds", "scsi-inquiry", "scsi-vpd", "scsi-capacity", "scsi-sense", "scsi-sense-ata"]
 
 priv fn noise(seed: u64, n: u64) -> Vec<u8> {
     let out: Vec<u8> = []
@@ -54,7 +54,7 @@ test "every type renders arbitrary bytes as valid JSON, or fails" {
         sense[0] = 0x70 + t.pick(4).to_u8()
         let good = true
         for kind in TYPES {
-            let input: [u8] = if kind == "scsi-vpd" { vpd } else if kind == "scsi-sense" { sense } else { raw }
+            let input: [u8] = if kind == "scsi-vpd" { vpd } else if kind.starts_with("scsi-sense") { sense } else { raw }
             let made: Option<Doc> = try dump_one(kind, input)
             if made is .Some(d) {
                 if !is_json(d.to_json()) { good = false }

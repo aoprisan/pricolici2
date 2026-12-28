@@ -103,6 +103,9 @@ pub struct SanitizeSupport {
 }
 
 /// IDENTIFY DEVICE data. ACS-3, Table 45. A word is two bytes, low byte first.
+///
+/// Word 83 is valid if its bits 15:14 are 01b. If they are not, for example in a block of zeros,
+/// a clear bit in another word does not mean "unsupported" here, but "not reported".
 @derive(Eq, Show)
 pub struct IdentifyDevice {
     /// Word 0.
@@ -118,13 +121,13 @@ pub struct IdentifyDevice {
     /// Words 27 to 46.
     pub model: pricolici.RawText
     /// Words 60 and 61: addressable sectors for 28-bit commands.
-    /// Unsupported if word 49 bit 9 (LBA) is clear.
+    /// Unsupported if word 49 bit 9 (LBA) is clear, or not reported if word 83 is not valid either.
     pub sectors_28: pricolici.Reported<u32>
     /// Words 100 to 103: addressable sectors for 48-bit commands. Unsupported if
     /// word 83 bit 10 is clear.
     pub sectors_48: pricolici.Reported<u64>
     /// Words 230 to 233: extended number of addressable sectors. Unsupported if word 69
-    /// bit 3 is clear.
+    /// bit 3 is clear and word 83 is valid.
     pub sectors_extended: pricolici.Reported<u64>
     /// Words 117 and 118, which count 16-bit words, if word 106 bit 12 is set. Otherwise 512.
     /// Not reported only if that size is zero.
@@ -133,9 +136,10 @@ pub struct IdentifyDevice {
     pub physical_sector_bytes: pricolici.Reported<u64>
     /// Word 217.
     pub rotation: RotationRate
-    /// Words 128, 89 and 90. Unsupported if word 128 bit 0 is clear.
+    /// Words 128, 89 and 90. Unsupported if word 128 bit 0 is clear and word 83 is
+    /// valid.
     pub security: pricolici.Reported<Security>
-    /// Word 59. Unsupported if bit 12 is clear.
+    /// Word 59. Unsupported if bit 12 is clear and word 83 is valid.
     pub sanitize: pricolici.Reported<SanitizeSupport>
     /// SMART: words 82 and 85, bit 0.
     pub smart: Feature
@@ -201,10 +205,13 @@ priv fn two_bits(valid: bool, supported: bool, enabled_valid: bool, enabled: boo
 
 priv fn one_bit(valid: bool, supported: bool) -> Feature { two_bits(valid, supported, false, false) }
 
+/// What a clear "supported" bit means.
+priv fn lacking<T>(valid: bool) -> pricolici.Reported<T> { if valid { .Unsupported } else { .NotReported } }
+
 priv fn security(raw: [u8]) -> pricolici.Reported<Security> {
     let w = word(raw, 128)
     if w == 0xffff { return .NotReported }
-    if !bit(w, 0) { return .Unsupported }
+    if !bit(w, 0) { return lacking(marked_valid(word(raw, 83))) }
     .Value(Security {
         raw: w
         enabled: bit(w, 1)
@@ -218,9 +225,9 @@ priv fn security(raw: [u8]) -> pricolici.Reported<Security> {
     })
 }
 
-priv fn sanitize(w: u16) -> pricolici.Reported<SanitizeSupport> {
+priv fn sanitize(w: u16, valid: bool) -> pricolici.Reported<SanitizeSupport> {
     if w == 0xffff { return .NotReported }
-    if !bit(w, 12) { return .Unsupported }
+    if !bit(w, 12) { return lacking(valid) }
     .Value(SanitizeSupport {
         raw: w
         crypto_scramble: bit(w, 13)
@@ -253,9 +260,9 @@ pub fn IdentifyDevice.decode(raw: [u8]) -> IdentifyDevice fails { pricolici.Deco
         serial: ata_string(raw, 10, 20)
         firmware: ata_string(raw, 23, 27)
         model: ata_string(raw, 27, 47)
-        sectors_28: if bit(word(raw, 49), 9) { .Value(std.bytes.load_u32_le(raw, 120)) } else { .Unsupported }
+        sectors_28: if bit(word(raw, 49), 9) { .Value(std.bytes.load_u32_le(raw, 120)) } else { lacking(supported_valid) }
         sectors_48: if !supported_valid { .NotReported } else if bit(w83, 10) { .Value(quad(raw, 100)) } else { .Unsupported }
-        sectors_extended: if w69 == 0xffff { .NotReported } else if bit(w69, 3) { .Value(quad(raw, 230)) } else { .Unsupported }
+        sectors_extended: if w69 == 0xffff { .NotReported } else if bit(w69, 3) { .Value(quad(raw, 230)) } else { lacking(supported_valid) }
         logical_sector_bytes: if logical == 0 { .NotReported } else { .Value(logical) }
         physical_sector_bytes: if logical == 0 { .NotReported } else { .Value(logical << shift) }
         rotation: match word(raw, 217) {
@@ -265,7 +272,7 @@ pub fn IdentifyDevice.decode(raw: [u8]) -> IdentifyDevice fails { pricolici.Deco
             n => .Unknown(n)
         }
         security: security(raw)
-        sanitize: sanitize(word(raw, 59))
+        sanitize: sanitize(word(raw, 59), supported_valid)
         smart: two_bits(supported_valid, bit(w82, 0), enabled_valid, bit(w85, 0))
         host_protected_area: two_bits(supported_valid, bit(w82, 10), enabled_valid, bit(w85, 10))
         device_configuration_overlay: one_bit(supported_valid, bit(w83, 11))

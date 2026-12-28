@@ -1,0 +1,11 @@
+pricolici-fixture 1
+kind: emulated
+structure: scsi vpd page 83h
+source: QEMU 8.2.2 ide-hd behind Linux 6.8 libata, sg3_utils 1.46, sg_vpd --page=0x83 --raw
+redacted: none
+size: 112
+
+0000: 00 83 00 6c 02 00 00 14 45 4d 55 4c 41 54 45 44 2d 41 54 41 2d 30 20 20 20 20 20 20 02 01 00 44
+0020: 41 54 41 20 20 20 20 20 45 4d 55 4c 41 54 45 44 2d 44 49 53 4b 20 20 20 20 20 20 20 20 20 20 20
+0040: 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 45 4d 55 4c 41 54 45 44 2d 41 54 41 2d 30 20 20
+0060: 20 20 20 20 01 03 00 08 50 01 02 03 04 05 06 07
