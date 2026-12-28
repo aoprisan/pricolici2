@@ -8,7 +8,8 @@ priv fn noise(seed: u64, n: u64) -> Vec<u8> {
     for _ in 0..n {
         state = state.wrapping_add(0x9e37_79b9_7f4a_7c15)
         let z = (state ^ (state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9)
-        out.push(((z ^ (z >> 27)) >> 56).to_u8())
+        let y = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb)
+        out.push(((y ^ (y >> 31)) & 0xff).to_u8())
     }
     out
 }
@@ -59,6 +60,7 @@ test "every type renders arbitrary bytes as valid JSON, or fails" {
             if made is .Some(d) {
                 if !is_json(d.to_json()) { good = false }
                 let _ = d.to_text()
+                if (try origins(kind, input, d)) is .Err(_) { good = false }
             } else if input.len() == 4096 && kind != "scsi-inquiry" { good = false }
         }
         good

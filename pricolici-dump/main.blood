@@ -1,11 +1,13 @@
 namespace pricolici_dump
 
-priv const USAGE: str = "usage: pricolici-dump [--json] TYPE FILE
+priv const USAGE: str = "usage: pricolici-dump [--json] [--explain] TYPE FILE
        pricolici-dump [--json] facts TYPE=FILE...
        pricolici-dump [--json] compare TYPE=FILE... -- TYPE=FILE...
 
 Decodes a saved binary file and prints it as text, or as JSON with --json.
-It never opens a device.
+It never opens a device. With --explain, every value comes with its place in
+the file, the bytes there, and the table of the specification. It does not
+work with sense data, facts or compare.
 
 TYPE is one of:
   nvme-id-ctrl     Identify Controller (4096 bytes)
@@ -195,14 +197,18 @@ priv fn read_parts(pairs: [str]) -> Vec<Part> needs { std.sys.Fs } fails { Fault
 /// Runs one command line and returns what to print.
 pub fn run(args: Vec<str>) -> str needs { std.sys.Fs } fails { Fault } {
     let json = false
+    let places = false
     let rest: Vec<str> = []
     for a in args {
         if a == "--help" || a == "-h" { return USAGE }
-        if a == "--json" { json = true } else if a.starts_with("-") && a != "--" {
+        if a == "--json" { json = true } else if a == "--explain" { places = true } else if a.starts_with("-") && a != "--" {
             fail Fault { msg: "unknown option: $a", usage: true }
         } else { rest.push(a.clone()) }
     }
     if rest.len() < 2 { fail Fault { msg: "a type and a file are needed", usage: true } }
+    if places && (rest[0] == "facts" || rest[0] == "compare") {
+        fail Fault { msg: "--explain works on one file at a time", usage: true }
+    }
     let doc = Doc.new()
     if rest[0] == "facts" {
         let parts = read_parts(rest[1..rest.len()])?
@@ -228,6 +234,14 @@ pub fn run(args: Vec<str>) -> str needs { std.sys.Fs } fails { Fault } {
         doc = dump_one(rest[0], raw) catch {
             Fault { msg, usage } => fail Fault { msg, usage }
             e => fail fault("${rest[1]}: ${explain(e)}")
+        }
+        if places {
+            let list = origins(rest[0], raw, doc) catch {
+                BadTable { line } => fail fault("--explain has a mistake in its table: $line")
+            }
+            let known = list ?? { fail fault("--explain does not know the type ${rest[0]}") }
+            if !json { return explain_text(rest[0], raw, known) }
+            doc = explain_doc(rest[0], raw, known)
         }
     }
     if json { doc.to_json() } else { doc.to_text() }

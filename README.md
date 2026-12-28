@@ -60,6 +60,14 @@ blood build pricolici_dump.main -o pricolici-dump.out
 ```
 
 `facts` also lists contradictions, such as a serial number that differs between the drive and its USB adapter.
+`--explain` shows where each value comes from:
+
+```text
+$ ./pricolici-dump.out --explain ata-identify identify.bin
+security.erase_time: 582 min
+    time for a normal erase, units of 2 minutes; word 89 = 8123h
+```
+
 `compare` lists what changed between two sets of files:
 
 ```sh

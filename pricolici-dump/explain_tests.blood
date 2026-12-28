@@ -1,0 +1,244 @@
+namespace pricolici_dump
+
+/// A structure with random bytes, and the values that make rare paths likely.
+priv fn sample(kind: str, page: u8, seed: u64) -> Vec<u8> {
+    let n: u64 = match kind {
+        "nvme-id-ctrl" | "nvme-id-ns" => 4096
+        "nvme-completion" => 16
+        "scsi-inquiry" => 36
+        "scsi-capacity" => 32
+        "scsi-vpd" => 68
+        _ => 512
+    }
+    let raw = noise(seed, n)
+    let pick = noise(seed + 1000, 16)
+    match kind {
+        "nvme-id-ctrl" => {
+            if pick[0] < 60 { for i in 280..296 { raw[i] = 0 } }
+        }
+        "nvme-id-ns" => {
+            raw[25] = pick[0] & 0x1f
+            raw[82] = pick[1] & 0x0f
+            for i in 0..64 { raw[130 + i * 4] = 9 + (raw[130 + i * 4] & 7) }
+        }
+        "nvme-sanitize" => {
+            if pick[0] < 128 { raw[2] = raw[2] & 0xf8 | 2 }
+        }
+        "ata-identify" => {
+            // Words 83, 87, 106 and 119 valid most of the time.
+            for w in [83u64, 87, 106, 119] {
+                if pick[w & 7] < 200 { raw[w * 2 + 1] = raw[w * 2 + 1] & 0x3f | 0x40 }
+            }
+            if pick[8] < 80 {
+                raw[4] = 0xc8
+                raw[5] = 0x37
+            }
+            if pick[9] < 128 { raw[510] = 0xa5 }
+            // Half of the time a drive below 2^40 sectors without the extended count.
+            if pick[10] < 128 {
+                for i in 460..468 { raw[i] = 0 }
+                if pick[11] < 128 { for i in 200..208 { raw[i] = 0 } }
+            }
+        }
+        "scsi-inquiry" => { raw[4] = raw[4] | 0x20 }
+        "scsi-vpd" => {
+            raw[1] = page
+            raw[2] = 0
+            raw[3] = 64
+            if page == 0x83 {
+                // Four entries of 16 bytes.
+                for i in 0..4 {
+                    raw[7 + i * 16] = 12
+                    raw[4 + i * 16] = raw[4 + i * 16] & 0xf0 | (pick[i] & 3)
+                }
+            }
+        }
+        _ => {}
+    }
+    if kind.starts_with("ata-") {
+        // A right checksum, so that every bit can break it.
+        let sum: u64 = 0
+        for i in 0..511 { sum += raw[i].to_u64() }
+        raw[511] = ((256 - sum % 256) % 256).to_u8()
+    }
+    raw
+}
+
+priv fn holds(s: Span, byte: u64, bit: u64, big: bool) -> bool {
+    if byte < s.from || byte > s.to { return false }
+    if !s.partial { return true }
+    let n = (if big { s.to - byte } else { byte - s.from }) * 8 + bit
+    n >= s.low && n <= s.high
+}
+
+priv fn any_holds(list: Vec<Span>, byte: u64, bit: u64, big: bool) -> bool {
+    for s in list { if holds(s, byte, bit, big) { return true } }
+    false
+}
+
+priv fn at_path(list: Vec<Origin>, path: str) -> Option<Origin> {
+    for o in list { if o.path == path { return .Some(o.clone()) } }
+    .None
+}
+
+priv fn map_of(kind: str, raw: [u8]) -> Option<Vec<Origin>> fails { BadTable } {
+    let made: Option<Doc> = try dump_one(kind, raw)
+    let d = made ?? { return .None }
+    origins(kind, raw, d)?
+}
+
+/// Whether a value that is there only before or only after the change of a bit is explained by
+/// what holds it: `security` for `security.locked`, `formats` for `formats[3].index`.
+priv fn holder_explains(list: Vec<Origin>, path: str, byte: u64, bit: u64, big: bool) -> bool {
+    for o in list {
+        let inside = path.starts_with("${o.path}.") || path.starts_with("${o.path}[")
+        if inside && (any_holds(o.spans, byte, bit, big) || any_holds(o.gates, byte, bit, big)) { return true }
+    }
+    false
+}
+
+/// Bits of the value that no change has shown to matter, by path.
+@derive(Eq, Show)
+priv struct Seen { path: str, span: Span, hit: Vec<bool> }
+
+priv fn mark(mut seen: Vec<Seen>, path: str, byte: u64, bit: u64, big: bool) {
+    for k in 0..seen.len() {
+        if seen[k].path == path && holds(seen[k].span, byte, bit, big) {
+            seen[k].hit[(byte - seen[k].span.from) * 8 + bit] = true
+        }
+    }
+}
+
+/// The header of a VPD page and the lengths in it move everything after them, so they are not flipped.
+priv fn skipped(kind: str, page: u8, byte: u64) -> bool {
+    kind == "scsi-vpd" && (byte < 4 || page == 0x83 && byte % 16 == 7)
+}
+
+/// Flips every bit of several samples, and compares what changes with the tables. Both directions count:
+/// nothing may change that the table does not name, and every bit that the table names as the value must be
+/// able to change it.
+priv fn check_table(kind: str, page: u8, limit: u64, rounds: u64) -> str fails { BadTable } {
+    let big = kind.starts_with("scsi")
+    let seen: Vec<Seen> = []
+    for round in 0..rounds {
+        let raw = sample(kind, page, 70 + round)
+        let before = map_of(kind, raw)? ?? { return "sample does not decode" }
+        for o in before {
+            if o.entries is .Some(_) { continue }
+            for s in o.spans {
+                let there = false
+                for x in seen { if x.path == o.path && x.span == s { there = true } }
+                if !there { seen.push(Seen { path: o.path.clone(), span: s, hit: Vec.filled((s.to - s.from + 1) * 8, false) }) }
+            }
+        }
+        for byte in 0..(if limit < raw.len() { limit } else { raw.len() }) {
+            if skipped(kind, page, byte) { continue }
+            for bit in 0..8 {
+                let old = raw[byte]
+                raw[byte] = old ^ (1u64 << bit).to_u8()
+                let after = map_of(kind, raw)?
+                raw[byte] = old
+                let .Some(now) = after else { continue }
+                for i in 0..before.len() {
+                    let a = before[i].clone()
+                    // Nearly always the same shape, so look at the same index first.
+                    let b: Option<Origin> = if i < now.len() && now[i].path == a.path { .Some(now[i].clone()) } else { at_path(now, a.path) }
+                    let .Some(z) = b else {
+                        if !holder_explains(before, a.path, byte, bit, big) && !holder_explains(now, a.path, byte, bit, big) && !(a.path.starts_with("attributes[") || a.path.starts_with("thresholds[")) {
+                            return "${a.path} vanishes with byte $byte bit $bit"
+                        }
+                        mark(mut seen, a.path, byte, bit, big)
+                        continue
+                    }
+                    if a.mark == z.mark && a.cell == z.cell && a.entries == z.entries { continue }
+                    let named = any_holds(a.spans, byte, bit, big) || any_holds(a.gates, byte, bit, big) || any_holds(z.spans, byte, bit, big) || any_holds(z.gates, byte, bit, big)
+                    if !named { return "${a.path} changes with byte $byte bit $bit" }
+                    mark(mut seen, a.path, byte, bit, big)
+                }
+            }
+        }
+    }
+    for x in seen {
+        for byte in x.span.from..x.span.to + 1 {
+            if byte >= limit || skipped(kind, page, byte) { continue }
+            for bit in 0..8 {
+                if holds(x.span, byte, bit, big) && !x.hit[(byte - x.span.from) * 8 + bit] {
+                    return "${x.path} never changes with byte $byte bit $bit"
+                }
+            }
+        }
+    }
+    "ok"
+}
+
+test "the NVMe controller table matches the decoder" { assert check_table("nvme-id-ctrl", 0, 526, 3)? == "ok" }
+
+test "the NVMe namespace table matches the decoder" { assert check_table("nvme-id-ns", 0, 200, 6)? == "ok" }
+
+test "the NVMe SMART table matches the decoder" { assert check_table("nvme-smart", 0, 512, 2)? == "ok" }
+
+test "the small NVMe tables match the decoder" {
+    assert check_table("nvme-sanitize", 0, 512, 8)? == "ok"
+    assert check_table("nvme-completion", 0, 16, 8)? == "ok"
+}
+
+test "the ATA IDENTIFY table matches the decoder" { assert check_table("ata-identify", 0, 512, 14)? == "ok" }
+
+test "the ATA SMART tables match the decoder" {
+    assert check_table("ata-smart", 0, 512, 3)? == "ok"
+    assert check_table("ata-thresholds", 0, 512, 3)? == "ok"
+}
+
+test "the SCSI tables match the decoder" {
+    assert check_table("scsi-inquiry", 0, 36, 4)? == "ok"
+    assert check_table("scsi-capacity", 0, 32, 4)? == "ok"
+    for page in [0x00u8, 0x80, 0x83, 0xb1] { assert check_table("scsi-vpd", page, 68, 24)? == "ok" }
+}
+
+test "explain shows place, bytes and source" {
+    let raw: Vec<u8> = Vec.filled(512, 0)
+    // Word 83 valid, word 128 supported and locked, word 89 with the long form of the erase time.
+    raw[167] = 0x40
+    raw[256] = 0x07
+    raw[178] = 0x23
+    raw[179] = 0x81
+    let list = map_of("ata-identify", raw)? ?? { return assert false }
+    let text = explain_text("ata-identify", raw, list)
+    assert text.starts_with("structure: ata-identify\nreference: ACS-3 Revision 5 (draft), Table 45\n\n")
+    assert text.contains("security.erase_time: 582 min\n    time for a normal erase, units of 2 minutes; word 89 = 8123h\n")
+    assert text.contains("security.locked: yes\n    security locked; word 128 = 0007h bit 2\n")
+    assert text.contains("sanitize: (unsupported)\n    Sanitize Device feature set supported; word 59 = 0000h bit 12; depends on word 59, word 83 bits 14-15\n")
+    let json = explain_doc("ata-identify", raw, list).to_json()
+    assert is_json(json)
+    assert json.contains("{\"field\":\"security.locked\",\"value\":true,\"name\":\"security locked\",\"from\":[{\"first_byte\":256,\"last_byte\":257,\"first_bit\":2,\"last_bit\":2,\"place\":\"word 128 bit 2\",\"raw\":\"0700\"}],\"depends_on\":[]}")
+}
+
+test "explain follows the entries of a list" {
+    // Two designators, the first of three bytes and the second empty.
+    let raw: Vec<u8> = [0, 0x83, 0, 11, 2, 1, 0, 3, 'a', 'b', 'c', 1, 3, 0, 0, 99]
+    let list = map_of("scsi-vpd", raw)? ?? { return assert false }
+    let text = explain_text("scsi-vpd", raw, list)
+    assert text.contains("designators: 2 entries\n    PAGE LENGTH; bytes 2-3 = 00 0b\n")
+    assert text.contains("designators[0].data: abc\n    DESIGNATOR; bytes 8-10 = 61 62 63; depends on")
+    assert text.contains("designators[1].type: naa\n    DESIGNATOR TYPE; byte 12 = 03 bits 0-3\n")
+    assert text.contains("designators[1].data: hex:\n    DESIGNATOR; depends on byte 11 bits 0-3, byte 14\n")
+    // SMART entries are numbered by their slot, so the place is right after a gap.
+    let smart: Vec<u8> = Vec.filled(512, 0)
+    smart[2 + 5 * 12] = 9
+    let slots = map_of("ata-smart", smart)? ?? { return assert false }
+    assert explain_text("ata-smart", smart, slots).contains("attributes[5].id: 9\n    attribute ID; byte 62 = 09\n")
+}
+
+test "explain refuses what it has no table for" {
+    let raw: Vec<u8> = Vec.filled(18, 0)
+    raw[0] = 0x70
+    assert map_of("scsi-sense", raw)? is .None
+    provide { std.sys.SystemFs } {
+        for args in [["--explain", "facts", "a=b"], ["--explain", "compare", "a=b"]] {
+            let words: Vec<str> = []
+            for a in args { words.push(a.clone()) }
+            let .Err(f) = (try run(words)) else { return assert false }
+            assert f.usage && f.msg.contains("one file at a time")
+        }
+    }
+}

@@ -79,6 +79,11 @@ whether data was erased.
 It resolves the path, and refuses `/dev`, `/proc`, `/sys` and anything that is not a regular file before it
 opens anything. Files over 1 MiB are refused too. Exit status: 0 done, 1 bad input, 2 bad command line.
 
+`--explain` looks each printed value up in the tables of `explain.blood`, which give its bytes or bits, the bits
+that decide whether and how it is read, and its name in the specification. The tables repeat what the decoders do, so
+a test compares the two: it flips every bit of random structures, and checks that a value changes only
+with the bits that the table names, and that every bit named as the value can change it.
+
 ## Reference documents
 
 The specifications and vendor manuals are listed in [OPEN_QUESTIONS.md](../OPEN_QUESTIONS.md). None is
