@@ -1,0 +1,103 @@
+namespace pricolici
+
+priv fn supports(f: DriveFacts, m: EraseMethod) -> Option<Support> {
+    for e in f.erase {
+        if e.method == m { return .Some(e.support) }
+    }
+    .None
+}
+
+test "an NVMe drive" {
+    provide { std.sys.SystemFs } {
+        let f = DriveFacts.new()
+        f.add_nvme_controller(nvme.IdentifyController.decode(fixture.load("fixtures/nvme/identify-controller.hex")?.bytes)?)
+        f.add_nvme_namespace(nvme.IdentifyNamespace.decode(fixture.load("fixtures/nvme/identify-namespace.hex")?.bytes)?)
+        f.add_nvme_smart(nvme.SmartLog.decode(fixture.load("fixtures/nvme/smart.hex")?.bytes)?)
+        f.add_nvme_sanitize(nvme.SanitizeStatus.decode(fixture.load("fixtures/nvme/sanitize-completed.hex")?.bytes)?)
+        let .Value(model) = f.model[0].value else { return assert false }
+        assert model.text() == .Some("PRICOLICI SYNTHETIC SSD")
+        assert f.model[0].source is .NvmeIdentifyController
+        assert f.capacity_bytes.len() == 1
+        assert f.capacity_bytes[0].value == .Value(Counter128 { hi: 0x10, lo: 0x2030_4050_6070_8000 })
+        assert f.capacity_bytes[0].source is .NvmeIdentifyNamespace
+        assert f.logical_block_bytes[0].value == .Value(4096)
+        assert f.identifiers.len() == 2
+        assert supports(f, .NvmeSanitizeCryptoErase) == .Some(.Supported)
+        assert supports(f, .NvmeSanitizeBlockErase) == .Some(.Supported)
+        assert supports(f, .NvmeSanitizeOverwrite) == .Some(.Unsupported)
+        assert supports(f, .NvmeFormat) == .Some(.Supported)
+        assert supports(f, .NvmeFormatCryptoErase) == .Some(.Supported)
+        assert supports(f, .AtaSecurityErase) is .None
+        assert f.last_sanitize[0].value == .Value(.Completed)
+        assert f.health[0].value == .Value(.CriticalWarning(0x5d))
+        assert f.health.len() == 6
+        // Nothing decoded here says anything about these.
+        assert f.lock.is_empty() && f.media.is_empty() && f.checksum_valid.is_empty()
+    }
+}
+
+test "an ATA drive behind a SAT layer keeps both views" {
+    provide { std.sys.SystemFs } {
+        let f = DriveFacts.new()
+        f.add_ata_identify(ata.IdentifyDevice.decode(fixture.load("fixtures/ata/identify-device-locked.hex")?.bytes)?)
+        f.add_ata_smart(ata.SmartData.decode(fixture.load("fixtures/ata/smart-data.hex")?.bytes)?, ata.SmartThresholds.decode(fixture.load("fixtures/ata/smart-thresholds.hex")?.bytes)?)
+        f.add_scsi_inquiry(scsi.Inquiry.decode(fixture.load("fixtures/scsi/inquiry.hex")?.bytes)?)
+        f.add_scsi_serial(scsi.UnitSerial.decode(fixture.load("fixtures/scsi/vpd-unit-serial.hex")?.bytes)?)
+        f.add_scsi_identification(scsi.DeviceIdentification.decode(fixture.load("fixtures/scsi/vpd-device-identification.hex")?.bytes)?)
+        f.add_scsi_block_characteristics(scsi.BlockCharacteristics.decode(fixture.load("fixtures/scsi/vpd-block-characteristics.hex")?.bytes)?)
+        f.add_scsi_capacity(scsi.Capacity16.decode(fixture.load("fixtures/scsi/read-capacity-16.hex")?.bytes)?)
+        assert f.model.len() == 2 && f.serial.len() == 2 && f.firmware.len() == 2
+        assert f.model[1].source is .ScsiInquiry && f.serial[1].source is .ScsiUnitSerial
+        assert f.capacity_bytes.len() == 2
+        assert f.capacity_bytes[1].source is .ScsiReadCapacity16
+        assert f.logical_block_bytes[0].value == .Value(512)
+        assert f.logical_block_bytes[1].value == .Value(4096)
+        assert f.media.len() == 2 && f.media[0].value == .Value(.Rotating { rpm: 7200 })
+        assert f.lock[0].value == .Value(LockState { enabled: true, locked: true, frozen: false, count_expired: false })
+        // The port's NAA is left out, so the ATA name and the logical unit's remain. They agree.
+        assert f.identifiers.len() == 2
+        assert f.identifiers[0].value == f.identifiers[1].value
+        let want: Vec<u8> = [0x51, 0xa2, 0xb3, 0xc4, 0xd5, 0xe6, 0xf7, 0x08]
+        let .Value(id) = f.identifiers[0].value else { return assert false }
+        assert id.bytes == want
+        assert f.health[0].value == .Value(.SmartAttributes { compared: 4, failing_now: [9], failed_in_past: [187] })
+        assert f.checksum_valid.len() == 3
+        assert supports(f, .AtaEnhancedSecurityErase) == .Some(.Supported)
+        assert supports(f, .AtaSanitizeOverwrite) == .Some(.Supported)
+    }
+}
+
+test "not reported and unsupported stay apart" {
+    let raw: Vec<u8> = Vec.filled(512, 0)
+    let f = DriveFacts.new()
+    assert f.capacity_bytes.is_empty()
+    f.add_ata_identify(ata.IdentifyDevice.decode(raw)?)
+    assert f.capacity_bytes[0].value is .NotReported
+    assert f.media[0].value is .NotReported
+    assert f.lock[0].value is .Unsupported
+    assert f.checksum_valid[0].value is .NotReported
+    assert supports(f, .AtaSecurityErase) == .Some(.Unsupported)
+    // Words 59 and 128 of FFFFh carry no information.
+    for i in [118u64, 119, 256, 257] { raw[i] = 0xff }
+    let g = DriveFacts.new()
+    g.add_ata_identify(ata.IdentifyDevice.decode(raw)?)
+    assert g.lock[0].value is .NotReported
+    assert supports(g, .AtaSecurityErase) == .Some(.NotReported)
+    assert supports(g, .AtaSanitizeBlockErase) == .Some(.NotReported)
+    // A bad checksum is a fact too.
+    raw[510] = 0xa5
+    let h = DriveFacts.new()
+    h.add_ata_identify(ata.IdentifyDevice.decode(raw)?)
+    assert h.checksum_valid[0].value == .Value(false)
+    // So does an incomplete response.
+    raw[0] = 0x04
+    let q = DriveFacts.new()
+    q.add_ata_identify(ata.IdentifyDevice.decode(raw)?)
+    assert q.model.len() == 1 && q.erase.is_empty() && q.lock.is_empty() && q.capacity_bytes.is_empty()
+    raw[0] = 0
+    // A packet device only has its identity taken.
+    raw[1] = 0x85
+    let p = DriveFacts.new()
+    p.add_ata_identify(ata.IdentifyDevice.decode(raw)?)
+    assert p.model.len() == 1 && p.erase.is_empty() && p.capacity_bytes.is_empty()
+}

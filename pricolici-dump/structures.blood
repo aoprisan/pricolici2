@@ -1,0 +1,453 @@
+namespace pricolici_dump
+
+/// Hexadecimal with its width, for fields that are bit patterns.
+priv fn hex(n: u64, digits: u64) -> str {
+    let raw: Vec<u8> = []
+    for i in 0..digits / 2 { raw.push((n >> (digits * 4 - 8 - i * 8) & 0xff).to_u8()) }
+    "0x${std.enc.hex_str(raw)}"
+}
+
+priv fn yes_no(yes: bool) -> Cell { .Flag(yes) }
+
+priv fn option_big<T: std.Show>(mut d: Doc, key: str, v: Option<T>) {
+    match v {
+        .Some(n) => d.add(key, .Reported, .Leaf, .Big("$n"))
+        .None => d.missing(key, .NotReported)
+    }
+}
+
+pub fn dump_nvme_controller(mut d: Doc, c: pricolici.nvme.IdentifyController) {
+    d.text("vendor_id", hex(c.vendor_id.to_u64(), 4))
+    d.text("subsystem_vendor_id", hex(c.subsystem_vendor_id.to_u64(), 4))
+    d.leaf("serial", raw_text(c.serial))
+    d.leaf("model", raw_text(c.model))
+    d.leaf("firmware", raw_text(c.firmware))
+    d.num("controller_id", c.controller_id.to_u64())
+    d.reported("version", c.version, { v => .Text("${v >> 16}.${v >> 8 & 0xff}.${v & 0xff}") })
+    d.text("controller_type", tag("${c.controller_type}"))
+    d.text("admin_commands", hex(c.admin_commands.to_u64(), 4))
+    d.flag("security_send_receive", c.security_send_receive)
+    d.flag("namespace_management", c.namespace_management)
+    d.reported("warning_temperature_kelvin", c.warning_temperature, { n => .Num(n.to_u64()) })
+    d.reported("critical_temperature_kelvin", c.critical_temperature, { n => .Num(n.to_u64()) })
+    d.reported("total_capacity_bytes", c.total_capacity, { n => .Big("$n") })
+    d.reported("unallocated_capacity_bytes", c.unallocated_capacity, { n => .Big("$n") })
+    match c.sanitize {
+        .Value(s) => {
+            d.open_reported("sanitize")
+            d.text("raw", hex(s.raw.to_u64(), 8))
+            d.flag("crypto_erase", s.crypto_erase)
+            d.flag("block_erase", s.block_erase)
+            d.flag("overwrite", s.overwrite)
+            d.flag("verification", s.verification)
+            d.flag("namespace_verification", s.namespace_verification)
+            d.flag("purge_reporting", s.purge_reporting)
+            d.flag("no_deallocate_inhibited", s.no_deallocate_inhibited)
+            d.text("no_deallocate_media", tag("${s.no_deallocate_media}"))
+            d.close()
+        }
+        .NotReported => d.missing("sanitize", .NotReported)
+        .Unsupported => d.missing("sanitize", .Unsupported)
+    }
+    d.num("namespaces", c.namespaces.to_u64())
+    match c.format {
+        .Value(f) => {
+            d.open_reported("format")
+            d.text("raw", hex(f.raw.to_u64(), 2))
+            d.flag("formats_all_namespaces", f.formats_all_namespaces)
+            d.flag("erases_all_namespaces", f.erases_all_namespaces)
+            d.flag("crypto_erase", f.crypto_erase)
+            d.flag("broadcast_unsupported", f.broadcast_unsupported)
+            d.close()
+        }
+        .NotReported => d.missing("format", .NotReported)
+        .Unsupported => d.missing("format", .Unsupported)
+    }
+}
+
+pub fn dump_nvme_namespace(mut d: Doc, n: pricolici.nvme.IdentifyNamespace) {
+    d.big("size_blocks", "${n.size_blocks}")
+    d.big("capacity_blocks", "${n.capacity_blocks}")
+    d.big("used_blocks", "${n.used_blocks}")
+    option_big(mut d, "size_bytes", n.size_bytes())
+    d.flag("thin_provisioning", n.thin_provisioning)
+    d.num("format_index", n.format_index.to_u64())
+    d.flag("metadata_extended", n.metadata_extended)
+    d.text("protection", tag("${n.protection}"))
+    d.reported("format_percent_remaining", n.format_percent_remaining, { p => .Num(p.to_u64()) })
+    d.text("deallocated_read", tag("${n.deallocated_read}"))
+    d.reported("allocated_bytes", n.allocated_bytes, { b => .Big("$b") })
+    d.reported("nguid", n.nguid, { b => .Text(std.enc.hex_str(b)) })
+    d.reported("eui64", n.eui64, { b => .Text(std.enc.hex_str(b)) })
+    d.list("formats")
+    for f in n.formats {
+        d.open("")
+        d.num("index", f.index.to_u64())
+        d.num("metadata_bytes", f.metadata_bytes.to_u64())
+        d.num("data_shift", f.data_shift.to_u64())
+        option_big(mut d, "data_bytes", f.data_bytes())
+        d.text("performance", tag("${f.performance}"))
+        d.close()
+    }
+    d.close()
+}
+
+pub fn dump_nvme_smart(mut d: Doc, s: pricolici.nvme.SmartLog) {
+    let w = s.critical_warning
+    d.open("critical_warning")
+    d.text("raw", hex(w.raw.to_u64(), 2))
+    d.flag("spare_below_threshold", w.spare_below_threshold)
+    d.flag("temperature", w.temperature)
+    d.flag("reliability_degraded", w.reliability_degraded)
+    d.flag("media_read_only", w.media_read_only)
+    d.flag("backup_failed", w.backup_failed)
+    d.flag("persistent_memory_unreliable", w.persistent_memory_unreliable)
+    d.flag("personality_indeterminate", w.personality_indeterminate)
+    d.close()
+    d.num("temperature_kelvin", s.temperature.to_u64())
+    d.num("available_spare_percent", s.available_spare.to_u64())
+    d.num("spare_threshold_percent", s.spare_threshold.to_u64())
+    d.num("percentage_used", s.percentage_used.to_u64())
+    d.text("endurance_group_warnings", hex(s.endurance_group_warnings.to_u64(), 2))
+    d.reported("data_units_read", s.data_units_read, { n => .Big("$n") })
+    d.reported("data_units_written", s.data_units_written, { n => .Big("$n") })
+    d.big("host_reads", "${s.host_reads}")
+    d.big("host_writes", "${s.host_writes}")
+    d.big("busy_minutes", "${s.busy_minutes}")
+    d.big("power_cycles", "${s.power_cycles}")
+    d.big("power_on_hours", "${s.power_on_hours}")
+    d.big("unexpected_power_losses", "${s.unexpected_power_losses}")
+    d.big("media_errors", "${s.media_errors}")
+    d.big("error_log_entries", "${s.error_log_entries}")
+    d.num("warning_temperature_minutes", s.warning_temperature_minutes.to_u64())
+    d.num("critical_temperature_minutes", s.critical_temperature_minutes.to_u64())
+    d.list("sensors_kelvin")
+    for t in s.sensors { d.reported("", t, { n => .Num(n.to_u64()) }) }
+    d.close()
+    d.num("thermal_1_transitions", s.thermal_1_transitions.to_u64())
+    d.num("thermal_2_transitions", s.thermal_2_transitions.to_u64())
+    d.reported("lifetime_energy_watt_hours", s.lifetime_energy, { n => .Big("$n") })
+}
+
+pub fn dump_nvme_sanitize(mut d: Doc, s: pricolici.nvme.SanitizeStatus) {
+    d.text("state", tag("${s.state}"))
+    d.num("progress_raw", s.progress_raw.to_u64())
+    d.reported("progress_of_65536", s.progress, { n => .Num(n.to_u64()) })
+    d.text("status_raw", hex(s.status_raw.to_u64(), 4))
+    d.num("overwrite_passes", s.overwrite_passes.to_u64())
+    d.flag("global_data_erased", s.global_data_erased)
+    d.flag("verification_canceled", s.verification_canceled)
+    d.flag("namespace_data_erased", s.namespace_data_erased)
+    d.flag("purged", s.purged)
+    d.text("command_dword_10", hex(s.command_dword_10.to_u64(), 8))
+    d.reported("overwrite_seconds", s.overwrite_seconds, { n => .Num(n.to_u64()) })
+    d.reported("block_erase_seconds", s.block_erase_seconds, { n => .Num(n.to_u64()) })
+    d.reported("crypto_erase_seconds", s.crypto_erase_seconds, { n => .Num(n.to_u64()) })
+    d.reported("overwrite_no_deallocate_seconds", s.overwrite_no_deallocate_seconds, { n => .Num(n.to_u64()) })
+    d.reported("block_erase_no_deallocate_seconds", s.block_erase_no_deallocate_seconds, { n => .Num(n.to_u64()) })
+    d.reported("crypto_erase_no_deallocate_seconds", s.crypto_erase_no_deallocate_seconds, { n => .Num(n.to_u64()) })
+    d.text("phase", tag("${s.phase}"))
+    d.text("failed_phase", tag("${s.failed_phase}"))
+}
+
+pub fn dump_nvme_completion(mut d: Doc, s: pricolici.nvme.CompletionStatus) {
+    d.text("raw", hex(s.raw.to_u64(), 4))
+    d.text("code_type", tag("${s.code_type}"))
+    d.text("code", hex(s.code.to_u64(), 2))
+    match s.name() {
+        .Some(n) => d.text("name", n)
+        .None => d.missing("name", .NotReported)
+    }
+    d.num("retry_delay", s.retry_delay.to_u64())
+    d.flag("more", s.more)
+    d.flag("do_not_retry", s.do_not_retry)
+}
+
+priv fn erase_time_cell(t: pricolici.ata.EraseTime) -> Cell {
+    match t {
+        .Minutes(n) => .Text("$n min")
+        .MoreThanMinutes(n) => .Text("more than $n min")
+    }
+}
+
+pub fn dump_ata_identify(mut d: Doc, i: pricolici.ata.IdentifyDevice) {
+    d.text("kind", tag("${i.kind}"))
+    d.flag("incomplete", i.incomplete)
+    d.leaf("serial", raw_text(i.serial))
+    d.leaf("firmware", raw_text(i.firmware))
+    d.leaf("model", raw_text(i.model))
+    d.reported("sectors_28", i.sectors_28, { n => .Num(n.to_u64()) })
+    d.reported("sectors_48", i.sectors_48, { n => .Big("$n") })
+    d.reported("sectors_extended", i.sectors_extended, { n => .Big("$n") })
+    d.reported("logical_sector_bytes", i.logical_sector_bytes, { n => .Big("$n") })
+    d.reported("physical_sector_bytes", i.physical_sector_bytes, { n => .Big("$n") })
+    option_big(mut d, "size_bytes", i.size_bytes())
+    d.text("rotation", tag("${i.rotation}"))
+    match i.security {
+        .Value(s) => {
+            d.open_reported("security")
+            d.text("raw", hex(s.raw.to_u64(), 4))
+            d.flag("enabled", s.enabled)
+            d.flag("locked", s.locked)
+            d.flag("frozen", s.frozen)
+            d.flag("count_expired", s.count_expired)
+            d.flag("enhanced_erase", s.enhanced_erase)
+            d.flag("level_maximum", s.level_maximum)
+            d.reported("erase_time", s.erase_time, { t => erase_time_cell(t) })
+            d.reported("enhanced_erase_time", s.enhanced_erase_time, { t => erase_time_cell(t) })
+            d.close()
+        }
+        .NotReported => d.missing("security", .NotReported)
+        .Unsupported => d.missing("security", .Unsupported)
+    }
+    match i.sanitize {
+        .Value(s) => {
+            d.open_reported("sanitize")
+            d.text("raw", hex(s.raw.to_u64(), 4))
+            d.flag("crypto_scramble", s.crypto_scramble)
+            d.flag("overwrite", s.overwrite)
+            d.flag("block_erase", s.block_erase)
+            d.flag("antifreeze_lock", s.antifreeze_lock)
+            d.close()
+        }
+        .NotReported => d.missing("sanitize", .NotReported)
+        .Unsupported => d.missing("sanitize", .Unsupported)
+    }
+    d.text("smart", tag("${i.smart}"))
+    d.text("host_protected_area", tag("${i.host_protected_area}"))
+    d.text("device_configuration_overlay", tag("${i.device_configuration_overlay}"))
+    d.text("accessible_max_address", tag("${i.accessible_max_address}"))
+    d.flag("encrypts_all_data", i.encrypts_all_data)
+    d.flag("trim", i.trim)
+    d.reported("world_wide_name", i.world_wide_name, { n => .Text(hex(n, 16)) })
+    d.text("checksum", match i.checksum {
+        .Valid => "valid"
+        .Invalid { .. } => "invalid"
+        .NotReported { .. } => "not_reported"
+    })
+}
+
+pub fn dump_ata_smart(mut d: Doc, s: pricolici.ata.SmartData) {
+    d.num("revision", s.revision.to_u64())
+    d.flag("checksum_valid", s.checksum_valid)
+    d.list("attributes")
+    for a in s.attributes {
+        d.open("")
+        d.num("slot", a.slot.to_u64())
+        d.num("id", a.id.to_u64())
+        // A guess: see `pricolici.ata.heuristic_attribute_name`.
+        match pricolici.ata.heuristic_attribute_name(a.id) {
+            .Some(n) => d.text("heuristic_name", n)
+            .None => d.missing("heuristic_name", .NotReported)
+        }
+        d.text("flags", hex(a.flags.to_u64(), 4))
+        d.flag("prefailure", a.is_prefailure())
+        d.flag("online", a.is_online())
+        d.num("current", a.current.to_u64())
+        d.num("worst", a.worst.to_u64())
+        d.text("raw_bytes", std.enc.hex_str(a.raw))
+        d.big("raw_u48", "${a.raw_u48()}")
+        d.num("reserved", a.reserved.to_u64())
+        d.close()
+    }
+    d.close()
+}
+
+pub fn dump_ata_thresholds(mut d: Doc, s: pricolici.ata.SmartThresholds) {
+    d.num("revision", s.revision.to_u64())
+    d.flag("checksum_valid", s.checksum_valid)
+    d.list("thresholds")
+    for t in s.thresholds {
+        d.open("")
+        d.num("slot", t.slot.to_u64())
+        d.num("id", t.id.to_u64())
+        d.num("threshold", t.threshold.to_u64())
+        d.close()
+    }
+    d.close()
+}
+
+pub fn dump_scsi_inquiry(mut d: Doc, i: pricolici.scsi.Inquiry) {
+    d.num("qualifier", i.qualifier.to_u64())
+    d.num("device_type", i.device_type.to_u64())
+    d.flag("removable", i.removable)
+    d.num("version", i.version.to_u64())
+    d.num("response_format", i.response_format.to_u64())
+    d.num("additional_length", i.additional_length.to_u64())
+    d.flag("protect", i.protect)
+    d.flag("enclosure_services", i.enclosure_services)
+    d.leaf("vendor", raw_text(i.vendor))
+    d.leaf("product", raw_text(i.product))
+    d.leaf("revision", raw_text(i.revision))
+}
+
+pub fn dump_scsi_pages(mut d: Doc, p: pricolici.scsi.SupportedPages) {
+    d.list("pages")
+    for code in p.pages { d.text("", hex(code.to_u64(), 2)) }
+    d.close()
+}
+
+pub fn dump_scsi_identification(mut d: Doc, i: pricolici.scsi.DeviceIdentification) {
+    d.list("designators")
+    for g in i.designators {
+        d.open("")
+        d.text("type", tag("${g.kind}"))
+        d.text("association", tag("${g.association}"))
+        d.text("code_set", tag("${g.code_set}"))
+        d.reported("protocol", g.protocol, { p => .Num(p.to_u64()) })
+        match g.code_set {
+            .Ascii | .Utf8 => d.leaf("data", raw_text(pricolici.RawText { raw: g.data.clone() }))
+            _ => d.text("data", "hex:${std.enc.hex_str(g.data)}")
+        }
+        d.close()
+    }
+    d.close()
+}
+
+pub fn dump_scsi_characteristics(mut d: Doc, b: pricolici.scsi.BlockCharacteristics) {
+    d.text("rotation", tag("${b.rotation}"))
+    d.num("form_factor", b.form_factor.to_u64())
+    d.num("zoned", b.zoned.to_u64())
+}
+
+pub fn dump_scsi_capacity(mut d: Doc, c: pricolici.scsi.Capacity16) {
+    d.big("last_block", "${c.last_block}")
+    option_big(mut d, "blocks", c.blocks())
+    d.num("block_bytes", c.block_bytes.to_u64())
+    option_big(mut d, "size_bytes", c.size_bytes())
+    d.flag("protection_enabled", c.protection_enabled)
+    d.num("protection_field", c.protection_field.to_u64())
+    d.num("physical_exponent", c.physical_exponent.to_u64())
+    d.flag("unmap_managed", c.unmap_managed)
+    d.flag("unmapped_reads_zero", c.unmapped_reads_zero)
+    d.num("lowest_aligned_block", c.lowest_aligned_block.to_u64())
+}
+
+pub fn dump_scsi_sense(mut d: Doc, s: pricolici.scsi.Sense) {
+    d.text("format", tag("${s.format}"))
+    d.flag("deferred", s.deferred)
+    d.text("key", tag("${s.key}"))
+    d.reported("asc", s.asc, { n => .Text(hex(n.to_u64(), 2)) })
+    d.reported("ascq", s.ascq, { n => .Text(hex(n.to_u64(), 2)) })
+    d.reported("information", s.information, { n => .Big("$n") })
+    d.reported("key_specific", s.key_specific, { k => .Text("${hex(k.flags.to_u64(), 2)} ${hex(k.value.to_u64(), 4)}") })
+    match s.progress() {
+        .Some(p) => d.add("progress_of_65536", .Reported, .Leaf, .Num(p.to_u64()))
+        .None => d.missing("progress_of_65536", .NotReported)
+    }
+    match s.ata {
+        .Some(a) => {
+            d.open_reported("ata_registers")
+            d.flag("extend", a.extend)
+            d.text("error", hex(a.error.to_u64(), 2))
+            d.text("status", hex(a.status.to_u64(), 2))
+            d.text("device", hex(a.device.to_u64(), 2))
+            d.num("count", a.count.to_u64())
+            d.big("lba", "${a.lba}")
+            d.flag("high_bytes_lost", a.high_bytes_lost)
+            d.close()
+        }
+        .None => d.missing("ata_registers", .NotReported)
+    }
+    d.list("descriptors")
+    for x in s.descriptors {
+        d.open("")
+        d.text("type", hex(x.kind.to_u64(), 2))
+        d.text("data", "hex:${std.enc.hex_str(x.data)}")
+        d.close()
+    }
+    d.close()
+    d.flag("truncated", s.truncated)
+}
+
+/// One list of facts. Each entry is an object with the source and the value.
+priv fn facts<T>(mut d: Doc, key: str, list: Vec<pricolici.Fact<T>>, show: fn(T) -> Cell) {
+    d.list(key)
+    for f in list {
+        d.open("")
+        d.text("source", tag("${f.source}"))
+        d.reported("value", f.value, show)
+        d.close()
+    }
+    d.close()
+}
+
+pub fn dump_facts(mut d: Doc, f: pricolici.DriveFacts) {
+    facts(mut d, "model", f.model, { t => raw_text(t) })
+    facts(mut d, "serial", f.serial, { t => raw_text(t) })
+    facts(mut d, "firmware", f.firmware, { t => raw_text(t) })
+    facts(mut d, "identifiers", f.identifiers, { i => .Text("${tag("${i.kind}")}:${std.enc.hex_str(i.bytes)}") })
+    facts(mut d, "capacity_bytes", f.capacity_bytes, { n => .Big("$n") })
+    facts(mut d, "total_nvm_bytes", f.total_nvm_bytes, { n => .Big("$n") })
+    facts(mut d, "logical_block_bytes", f.logical_block_bytes, { n => .Big("$n") })
+    facts(mut d, "media", f.media, { m =>
+        match m {
+            .NonRotating => .Text("non_rotating")
+            .Rotating { rpm } => .Text("rotating($rpm)")
+            .Unknown(n) => .Text("unknown($n)")
+        }
+    })
+    d.list("health")
+    for h in f.health {
+        d.open("")
+        d.text("source", tag("${h.source}"))
+        if h.value is .Value(v) { dump_health(mut d, v) }
+        d.close()
+    }
+    d.close()
+    d.list("lock")
+    for l in f.lock {
+        d.open("")
+        d.text("source", tag("${l.source}"))
+        match l.value {
+            .Value(s) => {
+                d.open_reported("value")
+                d.flag("enabled", s.enabled)
+                d.flag("locked", s.locked)
+                d.flag("frozen", s.frozen)
+                d.flag("count_expired", s.count_expired)
+                d.close()
+            }
+            .NotReported => d.missing("value", .NotReported)
+            .Unsupported => d.missing("value", .Unsupported)
+        }
+        d.close()
+    }
+    d.close()
+    d.list("erase")
+    for e in f.erase {
+        d.open("")
+        d.text("source", tag("${e.source}"))
+        d.text("method", tag("${e.method}"))
+        d.text("support", tag("${e.support}"))
+        d.close()
+    }
+    d.close()
+    facts(mut d, "last_sanitize", f.last_sanitize, { s => .Text(tag("$s")) })
+    facts(mut d, "checksum_valid", f.checksum_valid, { b => yes_no(b) })
+}
+
+priv fn dump_ids(mut d: Doc, key: str, ids: Vec<u8>) {
+    d.list(key)
+    for id in ids { d.num("", id.to_u64()) }
+    d.close()
+}
+
+priv fn dump_health(mut d: Doc, h: pricolici.Health) {
+    match h {
+        .CriticalWarning(b) => d.text("critical_warning", hex(b.to_u64(), 2))
+        .PercentageUsed(n) => d.num("percentage_used", n.to_u64())
+        .AvailableSpare { percent, threshold } => {
+            d.num("available_spare_percent", percent.to_u64())
+            d.num("spare_threshold_percent", threshold.to_u64())
+        }
+        .TemperatureKelvin(n) => d.num("temperature_kelvin", n.to_u64())
+        .MediaErrors(n) => d.big("media_errors", "$n")
+        .PowerOnHours(n) => d.big("power_on_hours", "$n")
+        .SmartAttributes { compared, failing_now, failed_in_past } => {
+            d.num("attributes_compared", compared)
+            dump_ids(mut d, "failing_now", failing_now)
+            dump_ids(mut d, "failed_in_past", failed_in_past)
+        }
+    }
+}

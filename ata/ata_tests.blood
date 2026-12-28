@@ -1,0 +1,270 @@
+namespace pricolici.ata
+
+/// `n` arbitrary bytes from one seed (splitmix64).
+priv fn noise(seed: u64, n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let state = seed
+    for _ in 0..n {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15)
+        let z = (state ^ (state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9)
+        out.push(((z ^ (z >> 27)) >> 56).to_u8())
+    }
+    out
+}
+
+priv fn fill(n: u64, b: u8) -> Vec<u8> { Vec.filled(n, b) }
+
+priv fn set(mut raw: Vec<u8>, n: u64, w: u16) {
+    raw[n * 2] = (w & 0xff).to_u8()
+    raw[n * 2 + 1] = (w >> 8).to_u8()
+}
+
+/// Only the full length may decode. The accessors run on whatever does.
+priv fn check_every_length(raw: [u8]) -> bool {
+    let good = true
+    for n in 0..=raw.len() {
+        let part = raw[0..n]
+        let full = n >= SECTOR_SIZE
+        match (try IdentifyDevice.decode(part)) {
+            .Ok(d) => {
+                let _ = d.size_bytes()
+                let _ = d.model.text()
+                if !full { good = false }
+            }
+            .Err(_) => if full { good = false }
+        }
+        if (try SmartData.decode(part)).is_ok() != full { good = false }
+        if (try SmartThresholds.decode(part)).is_ok() != full { good = false }
+    }
+    let data = (try SmartData.decode(raw)).ok() ?? { return false }
+    let limits = (try SmartThresholds.decode(raw)).ok() ?? { return false }
+    for a in data.attributes {
+        let _ = limits.state(a)
+        if a.raw_u48() >> 48 != 0 { good = false }
+    }
+    good
+}
+
+test "every length from 0 to full size decodes or fails, never traps" {
+    verify.property(seed: 21, trials: 40) { mut t => check_every_length(noise(t.draw<u64>(), SECTOR_SIZE)) }
+    assert check_every_length(fill(SECTOR_SIZE, 0xff))
+    assert check_every_length(fill(SECTOR_SIZE, 0))
+    assert (try IdentifyDevice.decode(fill(511, 0))) == .Err(.Short { need: 512, got: 511 })
+}
+
+test "IDENTIFY DEVICE fields" {
+    provide { std.sys.SystemFs } {
+        let d = IdentifyDevice.decode(pricolici.fixture.load("fixtures/ata/identify-device.hex")?.bytes)?
+        assert d.kind is .Ata && !d.incomplete
+        assert d.serial.text() == .Some("SYNTH-ATA-0001")
+        assert d.serial.raw.len() == 20
+        assert d.firmware.text() == .Some("AF01.23")
+        assert d.firmware.raw.len() == 8
+        assert d.model.text() == .Some("PRICOLICI SYNTHETIC ATA DISK")
+        assert d.model.raw.len() == 40
+        assert d.sectors_28 == .Value(0x0fff_ffff)
+        assert d.sectors_48 == .Value(0x0304_0506_0708)
+        assert d.sectors_extended == .Value(0x0304_0506_0709)
+        assert d.sectors() == .Some(0x0304_0506_0709)
+        assert d.logical_sector_bytes == .Value(512)
+        assert d.physical_sector_bytes == .Value(4096)
+        assert d.size_bytes() == .Some(pricolici.Counter128 { lo: 0x0608_0a0c_0e12_00, hi: 0 })
+        assert d.rotation == .Rpm(7200)
+        assert d.smart is .Enabled
+        assert d.host_protected_area is .Disabled
+        assert d.device_configuration_overlay is .Supported
+        assert d.accessible_max_address is .Supported
+        assert d.encrypts_all_data && d.trim
+        assert d.world_wide_name == .Value(0x51a2_b3c4_d5e6_f708)
+        assert d.checksum is .Valid
+        let .Value(s) = d.security else { return assert false }
+        assert s.raw == 0x0129
+        assert !s.enabled && !s.locked && s.frozen && !s.count_expired
+        assert s.enhanced_erase && s.level_maximum
+        assert s.erase_time == .Value(.Minutes(30))
+        assert s.enhanced_erase_time == .Value(.Minutes(582))
+        let .Value(z) = d.sanitize else { return assert false }
+        assert z.crypto_scramble && z.overwrite && z.block_erase && z.antifreeze_lock
+        let locked = IdentifyDevice.decode(pricolici.fixture.load("fixtures/ata/identify-device-locked.hex")?.bytes)?
+        let .Value(k) = locked.security else { return assert false }
+        assert k.enabled && k.locked && !k.frozen && !k.level_maximum
+    }
+}
+
+test "a changed byte breaks the checksum, and no signature means not reported" {
+    provide { std.sys.SystemFs } {
+        let raw = pricolici.fixture.load("fixtures/ata/identify-device.hex")?.bytes
+        raw[300] = 1
+        assert IdentifyDevice.decode(raw)?.checksum == .Invalid { sum: 1 }
+        raw[510] = 0
+        assert IdentifyDevice.decode(raw)?.checksum == .NotReported { signature: 0 }
+    }
+}
+
+test "security bits are read one at a time" {
+    let raw = fill(SECTOR_SIZE, 0)
+    assert IdentifyDevice.decode(raw)?.security is .Unsupported
+    for n in 1..16 {
+        set(mut raw, 128, ((1u64 << n) | 1).to_u16())
+        let .Value(s) = IdentifyDevice.decode(raw)?.security else { return assert false }
+        assert s.enabled == (n == 1)
+        assert s.locked == (n == 2)
+        assert s.frozen == (n == 3)
+        assert s.count_expired == (n == 4)
+        assert s.enhanced_erase == (n == 5)
+        assert s.level_maximum == (n == 8)
+    }
+    set(mut raw, 128, 0xffff)
+    assert IdentifyDevice.decode(raw)?.security is .NotReported
+}
+
+test "sanitize bits are read one at a time" {
+    let raw = fill(SECTOR_SIZE, 0)
+    assert IdentifyDevice.decode(raw)?.sanitize is .Unsupported
+    for n in 0..16 {
+        set(mut raw, 59, ((1u64 << n) | 0x1000).to_u16())
+        let .Value(s) = IdentifyDevice.decode(raw)?.sanitize else { return assert false }
+        assert s.antifreeze_lock == (n == 10)
+        assert s.crypto_scramble == (n == 13)
+        assert s.overwrite == (n == 14)
+        assert s.block_erase == (n == 15)
+    }
+}
+
+test "an incomplete response is marked" {
+    let cases: Vec<(u16, u16, bool)> = [
+        (0, 0, false), (0x0004, 0, true), (0xfffb, 0, false), (0x8584, 0, true),
+        (0, 0x37c8, true), (0, 0x8c73, true), (0, 0x738c, false), (0, 0xc837, false),
+    ]
+    for c in cases {
+        let raw = fill(SECTOR_SIZE, 0)
+        set(mut raw, 0, c.0)
+        set(mut raw, 2, c.1)
+        assert IdentifyDevice.decode(raw)?.incomplete == c.2
+    }
+}
+
+test "erase times" {
+    assert erase_time(0) is .NotReported
+    assert erase_time(0xffff) == .Value(.MoreThanMinutes(65532))
+    assert erase_time(0x8000) is .NotReported
+    assert erase_time(1) == .Value(.Minutes(2))
+    assert erase_time(0x00fe) == .Value(.Minutes(508))
+    assert erase_time(0x00ff) == .Value(.MoreThanMinutes(508))
+    assert erase_time(0x80ff) == .Value(.Minutes(510))
+    assert erase_time(0xfffe) == .Value(.Minutes(65532))
+}
+
+test "rotation rate ranges" {
+    let raw = fill(SECTOR_SIZE, 0)
+    assert IdentifyDevice.decode(raw)?.rotation is .NotReported
+    let cases: Vec<(u16, RotationRate)> = [(1, .NonRotating), (2, .Unknown(2)), (0x0400, .Unknown(0x0400)), (0x0401, .Rpm(1025)), (0xfffe, .Rpm(0xfffe)), (0xffff, .Unknown(0xffff))]
+    for c in cases {
+        set(mut raw, 217, c.0)
+        assert IdentifyDevice.decode(raw)?.rotation == c.1
+    }
+}
+
+test "feature words count only when marked valid" {
+    let raw = fill(SECTOR_SIZE, 0)
+    set(mut raw, 82, 0x0401)
+    set(mut raw, 85, 0x0401)
+    let d = IdentifyDevice.decode(raw)?
+    assert d.smart is .NotReported && d.sectors_48 is .NotReported
+    assert d.accessible_max_address is .NotReported && d.world_wide_name is .NotReported
+    set(mut raw, 83, 0x4000)
+    let e = IdentifyDevice.decode(raw)?
+    assert e.smart is .Supported && e.host_protected_area is .Supported
+    assert e.sectors_48 is .Unsupported && e.device_configuration_overlay is .Unsupported
+    set(mut raw, 87, 0x4000)
+    let f = IdentifyDevice.decode(raw)?
+    assert f.smart is .Enabled && f.host_protected_area is .Enabled
+    assert f.world_wide_name is .Unsupported
+    set(mut raw, 82, 0)
+    assert IdentifyDevice.decode(raw)?.smart is .Unsupported
+}
+
+test "sector sizes and capacity" {
+    let raw = fill(SECTOR_SIZE, 0)
+    let d = IdentifyDevice.decode(raw)?
+    assert d.sectors_28 is .Unsupported && d.sectors() is .None && d.size_bytes() is .None
+    assert d.logical_sector_bytes == .Value(512)
+    set(mut raw, 49, 0x0200)
+    assert IdentifyDevice.decode(raw)?.sectors_28 == .Value(0)
+    set(mut raw, 60, 0x0201)
+    set(mut raw, 61, 0x0403)
+    set(mut raw, 106, 0x5000)
+    assert IdentifyDevice.decode(raw)?.logical_sector_bytes is .NotReported
+    set(mut raw, 117, 0x0800)
+    let e = IdentifyDevice.decode(raw)?
+    assert e.sectors_28 == .Value(0x0403_0201)
+    assert e.logical_sector_bytes == .Value(4096)
+    assert e.physical_sector_bytes == .Value(4096)
+    assert e.size_bytes() == .Some(pricolici.Counter128 { lo: 0x0040_3020_1000, hi: 0 })
+    set(mut raw, 118, 0x0102)
+    assert IdentifyDevice.decode(raw)?.logical_sector_bytes == .Value(0x0102_0800 * 2)
+    set(mut raw, 0, 0x8580)
+    assert IdentifyDevice.decode(raw)?.kind is .Atapi
+    set(mut raw, 0, 0x848a)
+    assert IdentifyDevice.decode(raw)?.kind is .CompactFlash
+}
+
+test "SMART tables" {
+    provide { std.sys.SystemFs } {
+        let d = SmartData.decode(pricolici.fixture.load("fixtures/ata/smart-data.hex")?.bytes)?
+        let t = SmartThresholds.decode(pricolici.fixture.load("fixtures/ata/smart-thresholds.hex")?.bytes)?
+        assert d.checksum_valid && t.checksum_valid
+        assert d.revision == 0x0010 && t.revision == 0x0010
+        assert d.attributes.len() == 5
+        let a = d.attributes[0]
+        assert a.id == 1 && a.slot == 0 && a.flags == 0x000f
+        assert a.current == 0x72 && a.worst == 0x64
+        assert a.raw_u48() == 0x0605_0403_0201 && a.reserved == 7
+        assert a.is_prefailure() && a.is_online()
+        assert d.attributes[2].slot == 3 && !d.attributes[2].is_prefailure()
+        let last = d.attributes[4]
+        assert last.slot == 29 && last.id == 254 && last.reserved == 0xff
+        assert last.raw_u48() == 0x3635_3433_3231
+        assert t.state(a) is .Passing
+        assert t.state(d.attributes[2]) is .FailingNow
+        assert t.state(d.attributes[3]) is .FailedInPast
+        assert t.state(last) is .NoThreshold
+        assert t.for_attribute(d.attributes[3]) == .Some(SmartThreshold { slot: 3, id: 187, threshold: 10 })
+        // A threshold of zero always passes.
+        let zero = SmartThresholds { revision: 0, thresholds: [SmartThreshold { slot: 0, id: 1, threshold: 0 }], checksum_valid: true }
+        a.current = 0
+        assert zero.state(a) is .Passing
+    }
+}
+
+test "attribute names are a small table and nothing more" {
+    assert heuristic_attribute_name(5) == .Some("reallocated sectors")
+    assert heuristic_attribute_name(0) is .None
+    assert heuristic_attribute_name(231) is .None
+}
+
+test "words 69, 119 and 169 are read one bit at a time" {
+    for n in 0..16 {
+        let one = (1u64 << n).to_u16()
+        let raw = fill(SECTOR_SIZE, 0)
+        set(mut raw, 69, one)
+        set(mut raw, 169, one)
+        set(mut raw, 83, 0x4000)
+        set(mut raw, 86, 0x8000)
+        set(mut raw, 87, 0x4000)
+        set(mut raw, 119, 0x4000 | (one & 0x3fff))
+        let d = IdentifyDevice.decode(raw)?
+        assert d.encrypts_all_data == (n == 4)
+        assert (d.sectors_extended is .Value(_)) == (n == 3)
+        assert d.trim == (n == 0)
+        assert (d.accessible_max_address is .Supported) == (n == 8)
+    }
+    // FFFFh is an unset word, not a word with every feature.
+    let raw = fill(SECTOR_SIZE, 0xff)
+    let d = IdentifyDevice.decode(raw)?
+    assert !d.trim && !d.encrypts_all_data
+    let alone = fill(SECTOR_SIZE, 0)
+    set(mut alone, 169, 0xffff)
+    assert !IdentifyDevice.decode(alone)?.trim
+    assert d.sectors_extended is .NotReported && d.sanitize is .NotReported
+}

@@ -1,0 +1,21 @@
+pricolici-fixture 1
+kind: synthetic
+structure: ata smart data
+source: hand-built from the ATA layout that smartmontools, hdparm and openSeaChest agree on
+redacted: none
+size: 512
+
+# revision
+0000: 10 00
+# slot 0: ID 1
+0002: 01 0f 00 72 64 01 02 03 04 05 06 07
+# slot 1: ID 5
+000e: 05 33 00 64 63 11 12 13 14 15 16 00
+# slot 3: ID 9
+0026: 09 32 00 0a 0a 21 22 23 24 25 26 00
+# slot 4: ID 187
+0032: bb 32 00 64 05 00 00 00 00 00 00 00
+# slot 29: ID 254, last slot
+015e: fe 02 00 c8 c8 31 32 33 34 35 36 ff
+# byte 511: checksum
+01ff: 3c

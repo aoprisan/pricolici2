@@ -1,0 +1,220 @@
+namespace pricolici.nvme
+
+/// Length of a completion queue entry (Base 2.4, section 4.2.1).
+pub const COMPLETION_SIZE: u64 = 16
+
+/// Status Code Type: which table the status code belongs to. Base 2.4, Figure 102.
+@derive(Copy, Eq, Show)
+pub enum StatusCodeType {
+    /// 0h
+    Generic
+    /// 1h
+    CommandSpecific
+    /// 2h
+    MediaAndDataIntegrity
+    /// 3h
+    PathRelated
+    /// 7h
+    VendorSpecific
+    /// 4h to 6h are reserved.
+    Unknown(u8)
+}
+
+/// The Status field of a completion. Base 2.4, Figure 101. The bit numbers in the field
+/// docs are those of completion Dword 3.
+@derive(Copy, Eq, Show)
+pub struct CompletionStatus {
+    /// Bits 31:17, moved down to bits 14:0. Zero means success.
+    pub raw: u16
+    /// Bits 27:25 (SCT).
+    pub code_type: StatusCodeType
+    /// Bits 24:17 (SC).
+    pub code: u8
+    /// Bits 29:28 (CRD): 0 for no delay, or which of the controller's three retry delays applies.
+    /// Reserved if `do_not_retry` is set or the host did not enable retry delays.
+    pub retry_delay: u8
+    /// Bit 30 (M): the Error Information log has more about this command.
+    pub more: bool
+    /// Bit 31 (DNR): the same command is expected to fail again.
+    pub do_not_retry: bool
+}
+
+/// Decodes the 15-bit Status field on its own, without the phase tag. This is the form that
+/// Linux passthrough returns. Bit 15 of `status` is ignored.
+pub fn CompletionStatus.from_status(status: u16) -> CompletionStatus {
+    let raw = status & 0x7fff
+    let w = raw.to_u64()
+    CompletionStatus {
+        raw
+        code_type: match (w >> 8) & 7 {
+            0 => .Generic
+            1 => .CommandSpecific
+            2 => .MediaAndDataIntegrity
+            3 => .PathRelated
+            7 => .VendorSpecific
+            n => .Unknown(n.to_u8())
+        }
+        code: (w & 0xff).to_u8()
+        retry_delay: ((w >> 11) & 3).to_u8()
+        more: pricolici.has_bit(w, 13)
+        do_not_retry: pricolici.has_bit(w, 14)
+    }
+}
+
+/// Decodes the status of a whole 16-byte completion queue entry: Dword 3, bytes 15:12.
+/// Base 2.4, Figure 99.
+pub fn CompletionStatus.decode(raw: [u8]) -> CompletionStatus fails { pricolici.DecodeError } {
+    if raw.len() < COMPLETION_SIZE { fail .Short { need: COMPLETION_SIZE, got: raw.len() } }
+    CompletionStatus.from_status((std.bytes.load_u32_le(raw, 12) >> 17).to_u16())
+}
+
+pub fn CompletionStatus.is_success(s: CompletionStatus) -> bool {
+    s.code_type is .Generic && s.code == 0
+}
+
+/// The specification's name for the status, or `.None` if it is reserved, vendor specific, or
+/// needs the command to be known. Command-specific codes from 80h up are in the last group:
+/// their meaning depends on the I/O command set, or on the Fabrics command.
+pub fn CompletionStatus.name(s: CompletionStatus) -> Option<str> {
+    match s.code_type {
+        .Generic => generic_name(s.code)
+        .CommandSpecific => command_name(s.code)
+        .MediaAndDataIntegrity => media_name(s.code)
+        .PathRelated => path_name(s.code)
+        .VendorSpecific | .Unknown(_) => .None
+    }
+}
+
+/// Base 2.4, Figure 103. The key-value codes from 85h to 89h are left out.
+priv fn generic_name(code: u8) -> Option<str> {
+    match code {
+        0x00 => .Some("Successful Completion")
+        0x01 => .Some("Invalid Command Opcode")
+        0x02 => .Some("Invalid Field in Command")
+        0x03 => .Some("Command ID Conflict")
+        0x04 => .Some("Data Transfer Error")
+        0x05 => .Some("Commands Aborted due to Power Loss Notification")
+        0x06 => .Some("Internal Error")
+        0x07 => .Some("Command Abort Requested")
+        0x08 => .Some("Command Aborted due to SQ Deletion")
+        0x09 => .Some("Command Aborted due to Failed Fused Command")
+        0x0a => .Some("Command Aborted due to Missing Fused Command")
+        0x0b => .Some("Invalid Namespace or Format")
+        0x0c => .Some("Command Sequence Error")
+        0x0d => .Some("Invalid SGL Segment Descriptor")
+        0x0e => .Some("Invalid Number of SGL Descriptors")
+        0x0f => .Some("Data SGL Length Invalid")
+        0x10 => .Some("Metadata SGL Length Invalid")
+        0x11 => .Some("SGL Descriptor Type Invalid")
+        0x12 => .Some("Invalid Use of Controller Memory Buffer")
+        0x13 => .Some("PRP Offset Invalid")
+        0x14 => .Some("Atomic Write Unit Exceeded")
+        0x15 => .Some("Operation Denied")
+        0x16 => .Some("SGL Offset Invalid")
+        0x18 => .Some("Host Identifier Inconsistent Format")
+        0x19 => .Some("Keep Alive Timer Expired")
+        0x1a => .Some("Keep Alive Timeout Invalid")
+        0x1b => .Some("Command Aborted due to Preempt and Abort")
+        0x1c => .Some("Sanitize Failed")
+        0x1d => .Some("Sanitize In Progress")
+        0x1e => .Some("SGL Data Block Granularity Invalid")
+        0x1f => .Some("Command Not Supported for Queue in CMB")
+        0x20 => .Some("Namespace is Write Protected")
+        0x21 => .Some("Command Interrupted")
+        0x22 => .Some("Transient Transport Error")
+        0x23 => .Some("Command Prohibited by Command and Feature Lockdown")
+        0x24 => .Some("Admin Command Media Not Ready")
+        0x25 => .Some("Invalid Key Tag")
+        0x26 => .Some("Host Dispersed Namespace Support Not Enabled")
+        0x27 => .Some("Host Identifier Not Initialized")
+        0x28 => .Some("Incorrect Key")
+        0x29 => .Some("FDP Disabled")
+        0x2a => .Some("Invalid Placement Handle List")
+        0x2b => .Some("Sanitize Namespace Failed")
+        0x2c => .Some("Sanitize Namespace In Progress")
+        0x2d => .Some("Failed to Restore Configuration")
+        0x80 => .Some("LBA Out of Range")
+        0x81 => .Some("Capacity Exceeded")
+        0x82 => .Some("Namespace Not Ready")
+        0x83 => .Some("Reservation Conflict")
+        0x84 => .Some("Format In Progress")
+        _ => .None
+    }
+}
+
+/// Base 2.4, Figure 104. Codes for features outside this library are left out.
+priv fn command_name(code: u8) -> Option<str> {
+    match code {
+        0x00 => .Some("Completion Queue Invalid")
+        0x01 => .Some("Invalid Queue Identifier")
+        0x02 => .Some("Invalid Queue Size")
+        0x03 => .Some("Abort Command Limit Exceeded")
+        0x05 => .Some("Asynchronous Event Request Limit Exceeded")
+        0x06 => .Some("Invalid Firmware Slot")
+        0x07 => .Some("Invalid Firmware Image")
+        0x08 => .Some("Invalid Interrupt Vector")
+        0x09 => .Some("Invalid Log Page")
+        0x0a => .Some("Invalid Format")
+        0x0b => .Some("Firmware Activation Requires Conventional Reset")
+        0x0c => .Some("Invalid Queue Deletion")
+        0x0d => .Some("Feature Identifier Not Saveable")
+        0x0e => .Some("Feature Not Changeable")
+        0x0f => .Some("Feature Not Namespace Specific")
+        0x10 => .Some("Firmware Activation Requires NVM Subsystem Reset")
+        0x11 => .Some("Firmware Activation Requires Controller Level Reset")
+        0x12 => .Some("Firmware Activation Requires Maximum Time Violation")
+        0x13 => .Some("Firmware Activation Prohibited")
+        0x14 => .Some("Overlapping Range")
+        0x15 => .Some("Namespace Insufficient Capacity")
+        0x16 => .Some("Namespace Identifier Unavailable")
+        0x18 => .Some("Namespace Already Attached")
+        0x19 => .Some("Namespace Is Private")
+        0x1a => .Some("Namespace Not Attached")
+        0x1b => .Some("Thin Provisioning Not Supported")
+        0x1c => .Some("Controller List Invalid")
+        0x1d => .Some("Device Self-test In Progress")
+        0x1e => .Some("Boot Partition Write Prohibited")
+        0x1f => .Some("Invalid Controller Identifier")
+        0x20 => .Some("Invalid Secondary Controller State")
+        0x21 => .Some("Invalid Number of Controller Resources")
+        0x22 => .Some("Invalid Resource Identifier")
+        0x23 => .Some("Sanitize Prohibited While Persistent Memory Region is Enabled")
+        0x24 => .Some("ANA Group Identifier Invalid")
+        0x25 => .Some("ANA Attach Failed")
+        0x26 => .Some("Insufficient Capacity")
+        0x27 => .Some("Namespace Attachment Limit Exceeded")
+        0x28 => .Some("Prohibition of Command Execution Not Supported")
+        0x3c => .Some("Request Exceeds Maximum Namespace Sanitize Operations In Progress")
+        _ => .None
+    }
+}
+
+/// Base 2.4, Figure 107.
+priv fn media_name(code: u8) -> Option<str> {
+    match code {
+        0x80 => .Some("Write Fault")
+        0x81 => .Some("Unrecovered Read Error")
+        0x82 => .Some("End-to-end Guard Check Error")
+        0x83 => .Some("End-to-end Application Tag Check Error")
+        0x84 => .Some("End-to-end Reference Tag Check Error")
+        0x85 => .Some("Compare Failure")
+        0x86 => .Some("Access Denied")
+        0x87 => .Some("Deallocated or Unwritten Logical Block")
+        0x88 => .Some("End-to-End Storage Tag Check Error")
+        _ => .None
+    }
+}
+
+/// Base 2.4, Figure 108.
+priv fn path_name(code: u8) -> Option<str> {
+    match code {
+        0x00 => .Some("Internal Path Error")
+        0x01 => .Some("Asymmetric Access Persistent Loss")
+        0x02 => .Some("Asymmetric Access Inaccessible")
+        0x03 => .Some("Asymmetric Access Transition")
+        0x60 => .Some("Controller Pathing Error")
+        0x70 => .Some("Host Pathing Error")
+        0x71 => .Some("Command Aborted By Host")
+        _ => .None
+    }
+}

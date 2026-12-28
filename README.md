@@ -1,1 +1,77 @@
 # pricolici
+
+The pricolici is a shapeshifting undead wolf from Romanian folklore; here, one drive in three forms.
+
+A [Blood](https://github.com/anomalyco/blood) library that decodes NVMe, ATA and SCSI/SAT structures:
+raw bytes in, typed values out.
+
+**Status: pre-alpha, and not yet tested on data from a real drive.** Blood itself is pre-alpha too; this
+repository needs exactly version 0.0.25.
+
+- **No I/O.** The library never opens a device or a file. You supply the bytes. The separate program
+  `pricolici-dump` reads saved files, and refuses devices.
+- **Decode only.** It does not build commands, destructive or otherwise.
+- **No compliance claims.** It reports what a drive says. That is not proof of erasure, and nothing here
+  is certified against any erasure standard.
+
+## What it decodes
+
+| Namespace | Structures |
+|---|---|
+| `pricolici.nvme` | Identify Controller, Identify Namespace, SMART / Health log, Sanitize Status log, completion status |
+| `pricolici.ata` | IDENTIFY DEVICE, SMART attributes and thresholds |
+| `pricolici.scsi` | standard INQUIRY, VPD pages 00h, 80h, 83h and B1h, READ CAPACITY(16), fixed and descriptor sense data with the ATA registers |
+| `pricolici` | `DriveFacts`: what all of these say about one drive, each value with its source |
+
+```blood
+let id = pricolici.ata.IdentifyDevice.decode(raw)?
+match id.security {
+    .Value(s) => "locked: ${s.locked}, frozen: ${s.frozen}"
+    .Unsupported => "no Security feature set"
+    .NotReported => "the drive does not say"
+}
+```
+
+Short or malformed input gives a `pricolici.DecodeError`. Reserved values are kept as `Unknown(raw)`.
+
+## What has been tested
+
+| Part | Synthetic data | Real hardware |
+|---|---|---|
+| NVMe decoders | yes; offsets checked against the specification text and libnvme | **no** |
+| ATA decoders | yes; IDENTIFY compared by hand with `hdparm --Istdin` | **no** |
+| SCSI/SAT decoders | yes; all but READ CAPACITY compared by hand with sg3_utils | **no** |
+| `DriveFacts`, `pricolici-dump` | yes | **no** |
+
+The SCSI offsets were checked against a public draft of SPC-3, T10 proposals and a Seagate manual. The
+ATA IDENTIFY offsets were checked against a public working draft of ACS-3 (2013), not the final standard or
+ACS-4. The SMART tables are vendor specific and follow public implementations and a Western Digital manual.
+[OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) has the details.
+
+## pricolici-dump
+
+```sh
+blood build pricolici_dump.main -o pricolici-dump.out
+./pricolici-dump.out ata-identify identify.bin
+./pricolici-dump.out --json facts nvme-id-ctrl=ctrl.bin nvme-id-ns=ns.bin nvme-smart=smart.bin
+```
+
+It prints text, or one line of JSON. `--help` lists the types. In JSON:
+
+- a field that a drive may leave out is an object: `{"state":"reported","value":…}`,
+  `{"state":"not_reported"}` or `{"state":"unsupported"}`;
+- integers wider than 32 bits are strings, because many JSON readers round them.
+
+## Development
+
+With Blood 0.0.25, Clang 16 or later and [just](https://github.com/casey/just):
+
+```sh
+just all
+```
+
+The rules for contributors are in [CLAUDE.md](CLAUDE.md).
+
+## Licence
+
+[MIT](LICENSE).

@@ -1,0 +1,106 @@
+namespace pricolici_dump
+
+priv const TYPES: [str; 12] = ["nvme-id-ctrl", "nvme-id-ns", "nvme-smart", "nvme-sanitize", "nvme-completion", "ata-identify", "ata-smart", "ata-thresholds", "scsi-inquiry", "scsi-vpd", "scsi-capacity", "scsi-sense"]
+
+priv fn noise(seed: u64, n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let state = seed
+    for _ in 0..n {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15)
+        let z = (state ^ (state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9)
+        out.push(((z ^ (z >> 27)) >> 56).to_u8())
+    }
+    out
+}
+
+priv fn is_json(s: str) -> bool { (try std.json.decode<std.json.Value>(s)).is_ok() }
+
+test "enum values get stable names" {
+    assert tag("SanitizeState.CompletedUnexpectedDeallocation") == "completed_unexpected_deallocation"
+    assert tag("${pricolici.nvme.SanitizeState.Unknown(5)}") == "unknown(5)"
+    assert tag("${pricolici.ata.RotationRate.Rpm(7200)}") == "rpm(7200)"
+    assert tag("${pricolici.nvme.ProtectionType.Type1}") == "type1"
+}
+
+test "both renderings keep the three states apart" {
+    let d = Doc.new()
+    d.text("a", "x \"y\"")
+    let zero: pricolici.Reported<u16> = .Value(0)
+    let none: pricolici.Reported<u16> = .NotReported
+    let lacks: pricolici.Reported<u16> = .Unsupported
+    d.list("l")
+    d.reported("", zero, { n => .Num(n.to_u64()) })
+    d.reported("", none, { n => .Num(n.to_u64()) })
+    d.close()
+    d.open("o")
+    d.reported("k", lacks, { n => .Num(n.to_u64()) })
+    d.close()
+    d.open("empty")
+    d.close()
+    d.big("b", "340282366920938463463374607431768211455")
+    assert d.to_text() == "a: x \"y\"\nl:\n  - 0\n  - (not reported)\no:\n  k: (unsupported)\nempty:\nb: 340282366920938463463374607431768211455\n"
+    assert d.to_json() == "{\"a\":\"x \\\"y\\\"\",\"l\":[{\"state\":\"reported\",\"value\":0},{\"state\":\"not_reported\"}],\"o\":{\"k\":{\"state\":\"unsupported\"}},\"empty\":{},\"b\":\"340282366920938463463374607431768211455\"}\n"
+}
+
+test "every type renders arbitrary bytes as valid JSON, or fails" {
+    verify.property(seed: 51, trials: 60) { mut t =>
+        let raw = noise(t.draw<u64>(), 4096)
+        // Make the self-describing SCSI structures likely to decode.
+        let vpd = noise(t.draw<u64>(), 100)
+        vpd[1] = [0x00u8, 0x80, 0x83, 0xb1][t.pick(4)]
+        vpd[2] = 0
+        vpd[3] = 96
+        let sense = noise(t.draw<u64>(), 40)
+        sense[0] = 0x70 + t.pick(4).to_u8()
+        let good = true
+        for kind in TYPES {
+            let input: [u8] = if kind == "scsi-vpd" { vpd } else if kind == "scsi-sense" { sense } else { raw }
+            let made: Option<Doc> = try dump_one(kind, input)
+            if made is .Some(d) {
+                if !is_json(d.to_json()) { good = false }
+                let _ = d.to_text()
+            } else if input.len() == 4096 && kind != "scsi-inquiry" { good = false }
+        }
+        good
+    }
+}
+
+test "facts render as valid JSON" {
+    let parts: Vec<Part> = [
+        Part { kind: "nvme-id-ctrl", raw: noise(1, 4096) },
+        Part { kind: "nvme-id-ns", raw: noise(2, 4096) },
+        Part { kind: "nvme-smart", raw: noise(3, 512) },
+        Part { kind: "nvme-sanitize", raw: noise(4, 512) },
+        Part { kind: "ata-identify", raw: noise(5, 512) },
+        Part { kind: "ata-smart", raw: noise(6, 512) },
+        Part { kind: "ata-thresholds", raw: noise(7, 512) },
+        Part { kind: "scsi-capacity", raw: noise(8, 32) },
+    ]
+    assert is_json(dump_parts(parts)?.to_json())
+    for kind in ["ata-smart", "scsi-sense"] {
+        let made: Option<Doc> = try dump_parts([Part { kind: kind.clone(), raw: noise(6, 512) }])
+        assert made is .None
+    }
+}
+
+test "device and kernel paths are recognised" {
+    for path in ["/dev", "/dev/sda", "/dev/nvme0n1", "/dev/disk/by-id/x", "/proc/1/mem", "/sys/class"] {
+        assert is_live_path(path)
+    }
+    for path in ["/home/me/dev/x.bin", "/devices/x.bin", "dev/x.bin", "/tmp/dev"] {
+        assert !is_live_path(path)
+    }
+}
+
+test "command line errors" {
+    provide { std.sys.SystemFs } {
+        for line in ["ata-identify", "--nope x y", "facts nofile", "ata-identify a b"] {
+            let .Err(f) = (try run(std.text.split(line, " "))) else { return assert false }
+            assert f.usage
+        }
+        let .Err(f) = (try run(["ata-identify", "/dev/sda"])) else { return assert false }
+        assert !f.usage && f.msg.contains("never opened")
+        let .Err(dir) = (try run(["ata-identify", "/"])) else { return assert false }
+        assert dir.msg.contains("not a regular file")
+    }
+}

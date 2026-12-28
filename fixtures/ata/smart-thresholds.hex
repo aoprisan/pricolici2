@@ -1,0 +1,19 @@
+pricolici-fixture 1
+kind: synthetic
+structure: ata smart thresholds
+source: hand-built from the ATA layout that smartmontools, hdparm and openSeaChest agree on
+redacted: none
+size: 512
+
+# revision
+0000: 10 00
+# slot 0: ID 1
+0002: 01 06 00 00 00 00 00 00 00 00 00 00
+# slot 1: ID 5
+000e: 05 0a 00 00 00 00 00 00 00 00 00 00
+# slot 3: ID 187, in another slot than its attribute
+0026: bb 0a 00 00 00 00 00 00 00 00 00 00
+# slot 4: ID 9
+0032: 09 0a 00 00 00 00 00 00 00 00 00 00
+# byte 511: checksum
+01ff: 02

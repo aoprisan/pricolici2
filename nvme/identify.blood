@@ -1,0 +1,190 @@
+/// NVMe structures. "Base 2.4" is the NVM Express Base Specification, Revision 2.4
+/// (2026-07-31); "NVM CS 1.3" is the NVM Command Set Specification, Revision 1.3 (2026-07-31).
+/// All integers are little-endian unless a field says otherwise.
+namespace pricolici.nvme
+
+/// Length of either Identify data structure (Base 2.4, section 5.2.14).
+pub const IDENTIFY_SIZE: u64 = 4096
+
+/// Controller type. Base 2.4, Figure 338, byte 111.
+@derive(Copy, Eq, Show)
+pub enum ControllerType {
+    /// 0h: allowed only before revision 1.4.
+    NotReported
+    Io
+    Discovery
+    Administrative
+    Unknown(u8)
+}
+
+/// Whether a no-deallocate sanitize modifies the media further.
+/// Base 2.4, Figure 338, SANICAP bits 31:30 (NODMMAS).
+@derive(Copy, Eq, Show)
+pub enum NoDeallocateMedia {
+    /// 00b: not defined by the controller.
+    NotDefined
+    /// 01b
+    NotModified
+    /// 10b
+    Modified
+    /// 11b is reserved.
+    Unknown(u8)
+}
+
+/// Sanitize operations the controller supports. Base 2.4, Figure 338, bytes 331:328 (SANICAP).
+@derive(Copy, Eq, Show)
+pub struct SanitizeSupport {
+    /// The whole field, including reserved bits.
+    pub raw: u32
+    /// Bit 0 (CES).
+    pub crypto_erase: bool
+    /// Bit 1 (BES).
+    pub block_erase: bool
+    /// Bit 2 (OWS).
+    pub overwrite: bool
+    /// Bit 3 (VERS): media verification for a whole-subsystem sanitize.
+    pub verification: bool
+    /// Bit 4 (NVERS): media verification for a namespace sanitize.
+    pub namespace_verification: bool
+    /// Bit 5 (SPRRS): the Sanitize Status log can say whether data was purged.
+    pub purge_reporting: bool
+    /// Bit 29 (NDI).
+    pub no_deallocate_inhibited: bool
+    /// Bits 31:30 (NODMMAS).
+    pub no_deallocate_media: NoDeallocateMedia
+}
+
+/// Format NVM attributes. Base 2.4, Figure 338, byte 524 (FNA).
+@derive(Copy, Eq, Show)
+pub struct FormatSupport {
+    /// The whole field, including reserved bits.
+    pub raw: u8
+    /// Bit 0 (FNS): a format applies to every namespace.
+    pub formats_all_namespaces: bool
+    /// Bit 1 (SENS): a secure erase applies to every namespace.
+    pub erases_all_namespaces: bool
+    /// Bit 2 (CRYES): cryptographic erase is supported.
+    pub crypto_erase: bool
+    /// Bit 3 (FNVMBS): set when NSID FFFFFFFFh is NOT accepted.
+    pub broadcast_unsupported: bool
+}
+
+/// Identify Controller data structure (CNS 01h). Base 2.4, Figure 338.
+@derive(Eq, Show)
+pub struct IdentifyController {
+    /// Bytes 01:00 (VID).
+    pub vendor_id: u16
+    /// Bytes 03:02 (SSVID).
+    pub subsystem_vendor_id: u16
+    /// Bytes 23:04 (SN).
+    pub serial: pricolici.RawText
+    /// Bytes 63:24 (MN).
+    pub model: pricolici.RawText
+    /// Bytes 71:64 (FR).
+    pub firmware: pricolici.RawText
+    /// Bytes 79:78 (CNTLID).
+    pub controller_id: u16
+    /// Bytes 83:80 (VER), as in the VS property. Zero means a controller older than
+    /// revision 1.2, which did not have to report it.
+    pub version: pricolici.Reported<u32>
+    /// Byte 111 (CNTRLTYPE).
+    pub controller_type: ControllerType
+    /// Bytes 257:256 (OACS), all bits.
+    pub admin_commands: u16
+    /// OACS bit 0 (SSRS): Security Send and Security Receive.
+    pub security_send_receive: bool
+    /// OACS bit 3 (NMS): Namespace Management.
+    pub namespace_management: bool
+    /// Bytes 267:266 (WCTEMP), in kelvins. Zero means not reported.
+    pub warning_temperature: pricolici.Reported<u16>
+    /// Bytes 269:268 (CCTEMP), in kelvins. Zero means not reported.
+    pub critical_temperature: pricolici.Reported<u16>
+    /// Bytes 295:280 (TNVMCAP), in bytes. The field is optional: zero counts as a value only
+    /// if the controller supports Namespace Management, which makes the field mandatory.
+    pub total_capacity: pricolici.Reported<pricolici.Counter128>
+    /// Bytes 311:296 (UNVMCAP), in bytes. Reported only when `total_capacity` is.
+    pub unallocated_capacity: pricolici.Reported<pricolici.Counter128>
+    /// Bytes 331:328 (SANICAP). Zero means that the Sanitize command is not supported.
+    pub sanitize: pricolici.Reported<SanitizeSupport>
+    /// Bytes 519:516 (NN): the largest valid namespace ID.
+    pub namespaces: u32
+    /// Byte 524 (FNA). Unsupported when OACS bit 1 (FNVMS) says there is no Format NVM command.
+    pub format: pricolici.Reported<FormatSupport>
+}
+
+priv fn counter_at(raw: [u8], at: u64) -> pricolici.Counter128 {
+    pricolici.Counter128 { lo: std.bytes.load_u64_le(raw, at), hi: std.bytes.load_u64_le(raw, at + 8) }
+}
+
+priv fn is_zero(c: pricolici.Counter128) -> bool { c.lo == 0 && c.hi == 0 }
+
+priv fn kelvin(raw: u16) -> pricolici.Reported<u16> {
+    if raw == 0 { .NotReported } else { .Value(raw) }
+}
+
+priv fn sanitize_support(raw: u32) -> pricolici.Reported<SanitizeSupport> {
+    if raw == 0 { return .Unsupported }
+    let w = raw.to_u64()
+    .Value(SanitizeSupport {
+        raw
+        crypto_erase: pricolici.has_bit(w, 0)
+        block_erase: pricolici.has_bit(w, 1)
+        overwrite: pricolici.has_bit(w, 2)
+        verification: pricolici.has_bit(w, 3)
+        namespace_verification: pricolici.has_bit(w, 4)
+        purge_reporting: pricolici.has_bit(w, 5)
+        no_deallocate_inhibited: pricolici.has_bit(w, 29)
+        no_deallocate_media: match w >> 30 {
+            0 => .NotDefined
+            1 => .NotModified
+            2 => .Modified
+            n => .Unknown(n.to_u8())
+        }
+    })
+}
+
+pub fn IdentifyController.decode(raw: [u8]) -> IdentifyController fails { pricolici.DecodeError } {
+    if raw.len() < IDENTIFY_SIZE { fail .Short { need: IDENTIFY_SIZE, got: raw.len() } }
+    let admin_commands = std.bytes.load_u16_le(raw, 256)
+    let oacs = admin_commands.to_u64()
+    let namespace_management = pricolici.has_bit(oacs, 3)
+    let version = std.bytes.load_u32_le(raw, 80)
+    let total = counter_at(raw, 280)
+    let has_total = namespace_management || !is_zero(total)
+    let fna = raw[524]
+    let f = fna.to_u64()
+    IdentifyController {
+        vendor_id: std.bytes.load_u16_le(raw, 0)
+        subsystem_vendor_id: std.bytes.load_u16_le(raw, 2)
+        serial: pricolici.RawText { raw: raw[4..24].to_vec() }
+        model: pricolici.RawText { raw: raw[24..64].to_vec() }
+        firmware: pricolici.RawText { raw: raw[64..72].to_vec() }
+        controller_id: std.bytes.load_u16_le(raw, 78)
+        version: if version == 0 { .NotReported } else { .Value(version) }
+        controller_type: match raw[111] {
+            0 => .NotReported
+            1 => .Io
+            2 => .Discovery
+            3 => .Administrative
+            n => .Unknown(n)
+        }
+        admin_commands
+        security_send_receive: pricolici.has_bit(oacs, 0)
+        namespace_management
+        warning_temperature: kelvin(std.bytes.load_u16_le(raw, 266))
+        critical_temperature: kelvin(std.bytes.load_u16_le(raw, 268))
+        total_capacity: if has_total { .Value(total) } else { .NotReported }
+        unallocated_capacity: if has_total { .Value(counter_at(raw, 296)) } else { .NotReported }
+        sanitize: sanitize_support(std.bytes.load_u32_le(raw, 328))
+        namespaces: std.bytes.load_u32_le(raw, 516)
+        format: if !pricolici.has_bit(oacs, 1) { .Unsupported } else {
+            .Value(FormatSupport {
+                raw: fna
+                formats_all_namespaces: pricolici.has_bit(f, 0)
+                erases_all_namespaces: pricolici.has_bit(f, 1)
+                crypto_erase: pricolici.has_bit(f, 2)
+                broadcast_unsupported: pricolici.has_bit(f, 3)
+            })
+        }
+    }
+}

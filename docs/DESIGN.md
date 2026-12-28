@@ -1,0 +1,86 @@
+# Design
+
+Everything below exists. The API is pre-alpha and may change.
+
+## Layout
+
+```text
+workspace.blood          toolchain pin, the two members
+package.blood            library: caps: [], test_caps: [.Fs]
+lib.blood                pricolici: DecodeError
+counter128.blood         pricolici: Counter128
+reported.blood           pricolici: Reported<T>, RawText
+nvme/identify.blood      pricolici.nvme: IdentifyController
+nvme/namespace.blood     pricolici.nvme: IdentifyNamespace, LbaFormat
+nvme/smart.blood         pricolici.nvme: SmartLog
+nvme/sanitize.blood      pricolici.nvme: SanitizeStatus
+nvme/status.blood        pricolici.nvme: CompletionStatus
+ata/identify.blood       pricolici.ata: IdentifyDevice
+ata/smart.blood          pricolici.ata: SmartData, SmartThresholds
+ata/smart_names.blood    pricolici.ata: heuristic_attribute_name
+scsi/inquiry.blood       pricolici.scsi: Inquiry and the VPD pages
+scsi/capacity.blood      pricolici.scsi: Capacity16
+scsi/sense.blood         pricolici.scsi: Sense, AtaRegisters
+facts.blood              pricolici: DriveFacts
+pricolici-dump/          separate member: the command line program
+*_tests.blood            tests; the fixture reader is fixture_tests.blood
+fixtures/                text fixtures
+```
+
+`facts.blood` is the only library file that uses more than one protocol namespace.
+
+## Decoding
+
+Each structure has one entry point, and the caller names the structure because the bytes often do not:
+
+```blood
+pub fn IdentifyController.decode(raw: [u8]) -> IdentifyController fails { pricolici.DecodeError }
+```
+
+- Trailing bytes are ignored, since transports pad.
+- Enumerated fields decode to an enum ending in `Unknown(raw)`. Bit fields also keep their raw integer.
+- `Reported<T>` is `Value`, `NotReported` (the field holds the value that means so) or `Unsupported` (the
+  device says it lacks the feature). Where a zero is ambiguous, the field stays a plain number and its doc
+  comment says so.
+- A wrong ATA checksum is a value, not an error: the caller should still see what the drive sent.
+- Sense data that is cut short is decoded as far as it goes and marked `truncated`. Other SCSI
+  structures must be complete.
+- Numbers calculated from device values, such as capacities, use 128-bit products and cannot overflow.
+
+## DriveFacts
+
+```blood
+let f = pricolici.DriveFacts.new()
+f.add_ata_identify(id)
+f.add_scsi_capacity(cap)
+```
+
+Each topic is a list with one `Fact` for every structure that covers it: a `Reported<T>` and its `Source`.
+So a USB bridge and the drive behind it can disagree in plain sight. An empty list means that no structure
+given so far covers the topic. There is no verdict, no preferred source and no recommended erase method.
+
+## pricolici-dump
+
+It resolves the path, and refuses `/dev`, `/proc`, `/sys` and anything that is not a regular file before it
+opens anything. Files over 1 MiB are refused too. Exit status: 0 done, 1 bad input, 2 bad command line.
+
+## Reference documents
+
+The specifications and vendor manuals are listed in [OPEN_QUESTIONS.md](../OPEN_QUESTIONS.md). None is
+copied into this repository.
+
+## Reference sources
+
+Used for facts only; no code is copied. Licences as stated in each project on 2026-12-28.
+
+| Source | Licence |
+|---|---|
+| libnvme (`src/nvme/types.h`) | LGPL-2.1-or-later |
+| Linux `include/linux/nvme.h`, `include/scsi/scsi_proto.h`, `drivers/ata/libata-scsi.c`, `drivers/scsi/*.c` | GPL-2.0; check each file |
+| Linux `include/linux/ata.h` | GPL-2.0-or-later |
+| smartmontools (`ataidentify.cpp`, `atacmds.*`, `scsiata.cpp`, `drivedb.h`) | GPL-2.0-or-later |
+| hdparm (`identify.c`) | "freely distributable", as its header says |
+| openSeaChest (`opensea-operations`, `opensea-transport`) | MPL-2.0 |
+| sg3_utils | mostly BSD 2-clause; check each file |
+
+libnvme 1.x is in maintenance mode. Development moved to the nvme-cli repository, under `libnvme/`.

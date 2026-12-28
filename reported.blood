@@ -1,0 +1,37 @@
+namespace pricolici
+
+/// A value that a device may leave out. It keeps "zero", "not reported" and "unsupported" apart.
+@derive(Eq, Show)
+pub enum Reported<T> {
+    /// The device gave this value. It may be zero.
+    Value(T)
+    /// The field exists, but holds the value that means "not reported".
+    NotReported
+    /// The device says that it lacks the feature this field belongs to.
+    Unsupported
+}
+
+/// A fixed-width text field, kept byte for byte (after any byte swap its protocol needs).
+@derive(Eq, Show)
+pub struct RawText { pub raw: Vec<u8> }
+
+/// The text without the spaces and NULs that pad it, or `.None` if anything
+/// else in it is not printable ASCII. A blank field gives an empty string.
+pub fn RawText.text(t: RawText) -> Option<str> {
+    let from: u64 = 0
+    let to = t.raw.len()
+    while from < to && (t.raw[from] == ' ' || t.raw[from] == 0) { from += 1 }
+    while to > from && (t.raw[to - 1] == ' ' || t.raw[to - 1] == 0) { to -= 1 }
+    let out = ""
+    for i in from..to {
+        let b = t.raw[i]
+        if b < 0x20 || b > 0x7e { return .None }
+        out.push(std.text.from_utf8_lossy([b]))
+    }
+    .Some(out)
+}
+
+/// Whether bit `bit` is set in `word`. A bit past 63 is never set.
+pub fn has_bit(word: u64, bit: u64) -> bool {
+    bit < 64 && (word >> bit) & 1 == 1
+}

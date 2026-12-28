@@ -1,0 +1,22 @@
+pricolici-fixture 1
+kind: synthetic
+structure: scsi vpd 83h
+source: hand-built from the SPC-4, SBC-3 and SAT-3 layouts that the Linux kernel, sg3_utils and smartmontools agree on
+redacted: none
+size: 108
+
+# page 83h
+0000: 00 83 00 68
+# vendor-specific serial
+0004: 02 00 00 14 53 59 4e 54 48 2d 53 43 53 49 2d 30
+0014: 30 31 20 20 20 20 20 20
+# T10 vendor ID
+001c: 02 01 00 1c 41 54 41 20 20 20 20 20 50 52 49 43
+002c: 4f 4c 49 43 49 20 53 59 4e 54 48 45 54 49 43 20
+# NAA of the logical unit (made up)
+003c: 01 03 00 08 51 a2 b3 c4 d5 e6 f7 08
+# NAA of the port, SAS (made up)
+0048: 61 93 00 08 50 f1 e2 d3 c4 b5 a6 97
+# SCSI name string of the device (made up)
+0054: 03 28 00 14 6e 61 61 2e 35 31 41 32 42 33 43 34
+0064: 44 35 45 36 46 37 30 38

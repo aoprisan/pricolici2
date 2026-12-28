@@ -1,0 +1,123 @@
+namespace pricolici.nvme
+
+/// Length of the SMART / Health Information log page (LID 02h). Base 2.4, Figure 213.
+pub const SMART_SIZE: u64 = 512
+
+/// Critical warnings. Base 2.4, Figure 213, byte 00 (CW).
+@derive(Copy, Eq, Show)
+pub struct CriticalWarning {
+    /// The whole field, including reserved bit 7.
+    pub raw: u8
+    /// Bit 0 (ASCBT).
+    pub spare_below_threshold: bool
+    /// Bit 1 (TTC).
+    pub temperature: bool
+    /// Bit 2 (NDR).
+    pub reliability_degraded: bool
+    /// Bit 3 (AMRO).
+    pub media_read_only: bool
+    /// Bit 4 (VMBF).
+    pub backup_failed: bool
+    /// Bit 5 (PMRRO).
+    pub persistent_memory_unreliable: bool
+    /// Bit 6 (IPS).
+    pub personality_indeterminate: bool
+}
+
+/// SMART / Health Information log page (LID 02h). Base 2.4, Figure 213.
+@derive(Eq, Show)
+pub struct SmartLog {
+    /// Byte 00 (CW).
+    pub critical_warning: CriticalWarning
+    /// Bytes 02:01 (CTEMP), in kelvins.
+    pub temperature: u16
+    /// Byte 03 (AVSP), a percentage, as sent.
+    pub available_spare: u8
+    /// Byte 04 (AVSPT), a percentage, as sent. 101 to 255 are reserved.
+    pub spare_threshold: u8
+    /// Byte 05 (PUSED), a percentage that may exceed 100. 255 means more than 254.
+    pub percentage_used: u8
+    /// Byte 06 (EGCWS), all bits.
+    pub endurance_group_warnings: u8
+    /// Bytes 47:32 (DUR), in thousands of 512-byte units, rounded up. Zero means not reported.
+    pub data_units_read: pricolici.Reported<pricolici.Counter128>
+    /// Bytes 63:48 (DUW), in thousands of 512-byte units, rounded up. Zero means not reported.
+    pub data_units_written: pricolici.Reported<pricolici.Counter128>
+    /// Bytes 79:64 (HRC).
+    pub host_reads: pricolici.Counter128
+    /// Bytes 95:80 (HWC).
+    pub host_writes: pricolici.Counter128
+    /// Bytes 111:96 (CBT), in minutes.
+    pub busy_minutes: pricolici.Counter128
+    /// Bytes 127:112 (PWRC).
+    pub power_cycles: pricolici.Counter128
+    /// Bytes 143:128 (POH).
+    pub power_on_hours: pricolici.Counter128
+    /// Bytes 159:144 (UPL), called Unsafe Shutdowns in older revisions.
+    pub unexpected_power_losses: pricolici.Counter128
+    /// Bytes 175:160 (MDIE).
+    pub media_errors: pricolici.Counter128
+    /// Bytes 191:176 (NEILE).
+    pub error_log_entries: pricolici.Counter128
+    /// Bytes 195:192 (WCTT), in minutes. Always zero if the controller reports no thresholds.
+    pub warning_temperature_minutes: u32
+    /// Bytes 199:196 (CCTT), in minutes. Always zero if the controller reports no threshold.
+    pub critical_temperature_minutes: u32
+    /// Bytes 215:200 (TSEN1 to TSEN8), eight sensors in kelvins. Zero means not implemented.
+    /// Layout of each: Base 2.4, Figure 214.
+    pub sensors: Vec<pricolici.Reported<u16>>
+    /// Bytes 219:216 (TMT1TC). Zero means either never or not implemented.
+    pub thermal_1_transitions: u32
+    /// Bytes 223:220 (TMT2TC). Zero means either never or not implemented.
+    pub thermal_2_transitions: u32
+    /// Bytes 239:232 (OLEC), in watt-hours. Zero means not reported.
+    pub lifetime_energy: pricolici.Reported<u64>
+}
+
+priv fn data_units(c: pricolici.Counter128) -> pricolici.Reported<pricolici.Counter128> {
+    if is_zero(c) { .NotReported } else { .Value(c) }
+}
+
+pub fn SmartLog.decode(raw: [u8]) -> SmartLog fails { pricolici.DecodeError } {
+    if raw.len() < SMART_SIZE { fail .Short { need: SMART_SIZE, got: raw.len() } }
+    let cw = raw[0].to_u64()
+    let sensors: Vec<pricolici.Reported<u16>> = []
+    for i in 0..8 {
+        let t = std.bytes.load_u16_le(raw, 200 + i * 2)
+        sensors.push(if t == 0 { .Unsupported } else { .Value(t) })
+    }
+    let energy = std.bytes.load_u64_le(raw, 232)
+    SmartLog {
+        critical_warning: CriticalWarning {
+            raw: raw[0]
+            spare_below_threshold: pricolici.has_bit(cw, 0)
+            temperature: pricolici.has_bit(cw, 1)
+            reliability_degraded: pricolici.has_bit(cw, 2)
+            media_read_only: pricolici.has_bit(cw, 3)
+            backup_failed: pricolici.has_bit(cw, 4)
+            persistent_memory_unreliable: pricolici.has_bit(cw, 5)
+            personality_indeterminate: pricolici.has_bit(cw, 6)
+        }
+        temperature: std.bytes.load_u16_le(raw, 1)
+        available_spare: raw[3]
+        spare_threshold: raw[4]
+        percentage_used: raw[5]
+        endurance_group_warnings: raw[6]
+        data_units_read: data_units(counter_at(raw, 32))
+        data_units_written: data_units(counter_at(raw, 48))
+        host_reads: counter_at(raw, 64)
+        host_writes: counter_at(raw, 80)
+        busy_minutes: counter_at(raw, 96)
+        power_cycles: counter_at(raw, 112)
+        power_on_hours: counter_at(raw, 128)
+        unexpected_power_losses: counter_at(raw, 144)
+        media_errors: counter_at(raw, 160)
+        error_log_entries: counter_at(raw, 176)
+        warning_temperature_minutes: std.bytes.load_u32_le(raw, 192)
+        critical_temperature_minutes: std.bytes.load_u32_le(raw, 196)
+        sensors
+        thermal_1_transitions: std.bytes.load_u32_le(raw, 216)
+        thermal_2_transitions: std.bytes.load_u32_le(raw, 220)
+        lifetime_energy: if energy == 0 { .NotReported } else { .Value(energy) }
+    }
+}

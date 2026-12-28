@@ -1,0 +1,201 @@
+namespace pricolici_dump
+
+priv const USAGE: str = "usage: pricolici-dump [--json] TYPE FILE
+       pricolici-dump [--json] facts TYPE=FILE...
+
+Decodes a saved binary file and prints it as text, or as JSON with --json.
+It never opens a device.
+
+TYPE is one of:
+  nvme-id-ctrl     Identify Controller (4096 bytes)
+  nvme-id-ns       Identify Namespace (4096 bytes)
+  nvme-smart       SMART / Health log page (512 bytes)
+  nvme-sanitize    Sanitize Status log page (512 bytes)
+  nvme-completion  completion queue entry (16 bytes)
+  ata-identify     IDENTIFY DEVICE data (512 bytes)
+  ata-smart        SMART READ DATA (512 bytes)
+  ata-thresholds   SMART READ THRESHOLDS (512 bytes)
+  scsi-inquiry     standard INQUIRY data
+  scsi-vpd         VPD page 00h, 80h, 83h or B1h
+  scsi-capacity    READ CAPACITY(16) data (32 bytes)
+  scsi-sense       sense data, fixed or descriptor format
+
+facts puts together what several files of the same drive say. It does not
+take nvme-completion or scsi-sense, and needs ata-smart and ata-thresholds
+together.
+"
+
+/// Larger than any structure this program knows.
+priv const MAX_FILE: u64 = 1048576
+
+/// A message ready to print. `usage` asks for the usage text as well, and exit status 2.
+@derive(Eq, Show)
+pub struct Fault { pub msg: str, pub usage: bool }
+
+priv fn fault(msg: str) -> Fault { Fault { msg: msg.clone(), usage: false } }
+
+/// Whether a resolved path is in a tree of devices or live kernel files.
+pub fn is_live_path(path: str) -> bool {
+    for root in ["/dev", "/proc", "/sys"] {
+        if path == root || path.starts_with("$root/") { return true }
+    }
+    false
+}
+
+/// Reads a regular file, and nothing else. The checks run before anything is opened.
+priv fn read_saved(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Fault } {
+    if is_live_path(path) { fail fault("$path: devices are never opened; save the data to a file first") }
+    let real = std.sys.Fs.resolve(path) catch {
+        std.sys.IoError { kind, .. } => fail fault("$path: ${kind.message()}")
+    }
+    if is_live_path(real) { fail fault("$path: points to $real; devices are never opened") }
+    let st = std.sys.Fs.stat(real) catch {
+        std.sys.IoError { kind, .. } => fail fault("$path: ${kind.message()}")
+    }
+    if !(st.kind is .File) { fail fault("$path: not a regular file") }
+    if st.len > MAX_FILE { fail fault("$path: ${st.len} bytes is larger than any structure this program knows") }
+    std.sys.Fs.read(real) catch {
+        std.sys.IoError { kind, .. } => fail fault("$path: ${kind.message()}")
+    }
+}
+
+pub fn explain(e: pricolici.DecodeError) -> str {
+    match e {
+        .Short { need, got } => "too short: needs $need bytes, got $got"
+        .Mismatch { at, want, got } => "byte $at should be 0x${std.enc.hex_str([want.to_u8()])}, is 0x${std.enc.hex_str([got.to_u8()])}"
+        .BadLength { at, declared } => "the length $declared at byte $at does not fit"
+    }
+}
+
+/// Decodes `raw` as the structure that `kind` names.
+pub fn dump_one(kind: str, raw: [u8]) -> Doc fails { pricolici.DecodeError, Fault } {
+    let d = Doc.new()
+    d.text("structure", kind)
+    match kind {
+        "nvme-id-ctrl" => dump_nvme_controller(mut d, pricolici.nvme.IdentifyController.decode(raw)?)
+        "nvme-id-ns" => dump_nvme_namespace(mut d, pricolici.nvme.IdentifyNamespace.decode(raw)?)
+        "nvme-smart" => dump_nvme_smart(mut d, pricolici.nvme.SmartLog.decode(raw)?)
+        "nvme-sanitize" => dump_nvme_sanitize(mut d, pricolici.nvme.SanitizeStatus.decode(raw)?)
+        "nvme-completion" => dump_nvme_completion(mut d, pricolici.nvme.CompletionStatus.decode(raw)?)
+        "ata-identify" => dump_ata_identify(mut d, pricolici.ata.IdentifyDevice.decode(raw)?)
+        "ata-smart" => dump_ata_smart(mut d, pricolici.ata.SmartData.decode(raw)?)
+        "ata-thresholds" => dump_ata_thresholds(mut d, pricolici.ata.SmartThresholds.decode(raw)?)
+        "scsi-inquiry" => dump_scsi_inquiry(mut d, pricolici.scsi.Inquiry.decode(raw)?)
+        "scsi-vpd" => {
+            if raw.len() < 4 { fail pricolici.DecodeError.Short { need: 4, got: raw.len() } }
+            d.text("page", hex(raw[1].to_u64(), 2))
+            match raw[1] {
+                0x00 => dump_scsi_pages(mut d, pricolici.scsi.SupportedPages.decode(raw)?)
+                0x80 => d.leaf("serial", raw_text(pricolici.scsi.UnitSerial.decode(raw)?.serial))
+                0x83 => dump_scsi_identification(mut d, pricolici.scsi.DeviceIdentification.decode(raw)?)
+                0xb1 => dump_scsi_characteristics(mut d, pricolici.scsi.BlockCharacteristics.decode(raw)?)
+                n => fail fault("VPD page 0x${std.enc.hex_str([n])} has no decoder")
+            }
+        }
+        "scsi-capacity" => dump_scsi_capacity(mut d, pricolici.scsi.Capacity16.decode(raw)?)
+        "scsi-sense" => dump_scsi_sense(mut d, pricolici.scsi.Sense.decode(raw)?)
+        _ => fail Fault { msg: "unknown type: $kind", usage: true }
+    }
+    d
+}
+
+/// One input of the `facts` command.
+@derive(Eq, Show)
+pub struct Part { pub kind: str, pub raw: Vec<u8> }
+
+priv fn add_part(mut f: pricolici.DriveFacts, kind: str, raw: [u8]) fails { pricolici.DecodeError, Fault } {
+    match kind {
+        "nvme-id-ctrl" => f.add_nvme_controller(pricolici.nvme.IdentifyController.decode(raw)?)
+        "nvme-id-ns" => f.add_nvme_namespace(pricolici.nvme.IdentifyNamespace.decode(raw)?)
+        "nvme-smart" => f.add_nvme_smart(pricolici.nvme.SmartLog.decode(raw)?)
+        "nvme-sanitize" => f.add_nvme_sanitize(pricolici.nvme.SanitizeStatus.decode(raw)?)
+        "ata-identify" => f.add_ata_identify(pricolici.ata.IdentifyDevice.decode(raw)?)
+        "scsi-inquiry" => f.add_scsi_inquiry(pricolici.scsi.Inquiry.decode(raw)?)
+        "scsi-vpd" => {
+            if raw.len() < 4 { fail pricolici.DecodeError.Short { need: 4, got: raw.len() } }
+            match raw[1] {
+                0x80 => f.add_scsi_serial(pricolici.scsi.UnitSerial.decode(raw)?)
+                0x83 => f.add_scsi_identification(pricolici.scsi.DeviceIdentification.decode(raw)?)
+                0xb1 => f.add_scsi_block_characteristics(pricolici.scsi.BlockCharacteristics.decode(raw)?)
+                n => fail fault("VPD page 0x${std.enc.hex_str([n])} holds no facts")
+            }
+        }
+        "scsi-capacity" => f.add_scsi_capacity(pricolici.scsi.Capacity16.decode(raw)?)
+        _ => fail Fault { msg: "facts does not take the type $kind", usage: true }
+    }
+}
+
+pub fn dump_parts(parts: Vec<Part>) -> Doc fails { pricolici.DecodeError, Fault } {
+    let f = pricolici.DriveFacts.new()
+    let data: Option<pricolici.ata.SmartData> = .None
+    let limits: Option<pricolici.ata.SmartThresholds> = .None
+    for p in parts {
+        match p.kind {
+            "ata-smart" => { data = .Some(pricolici.ata.SmartData.decode(p.raw)?) }
+            "ata-thresholds" => { limits = .Some(pricolici.ata.SmartThresholds.decode(p.raw)?) }
+            _ => add_part(mut f, p.kind, p.raw)?
+        }
+    }
+    match (data, limits) {
+        (.Some(a), .Some(b)) => f.add_ata_smart(a, b)
+        (.None, .None) => {}
+        _ => fail Fault { msg: "ata-smart and ata-thresholds are needed together", usage: true }
+    }
+    let d = Doc.new()
+    d.text("structure", "facts")
+    dump_facts(mut d, f)
+    d
+}
+
+/// Runs one command line and returns what to print.
+pub fn run(args: Vec<str>) -> str needs { std.sys.Fs } fails { Fault } {
+    let json = false
+    let rest: Vec<str> = []
+    for a in args {
+        if a == "--help" || a == "-h" { return USAGE }
+        if a == "--json" { json = true } else if a.starts_with("-") {
+            fail Fault { msg: "unknown option: $a", usage: true }
+        } else { rest.push(a.clone()) }
+    }
+    if rest.len() < 2 { fail Fault { msg: "a type and a file are needed", usage: true } }
+    let doc = Doc.new()
+    if rest[0] == "facts" {
+        let parts: Vec<Part> = []
+        for i in 1..rest.len() {
+            let pair = std.text.split_once(rest[i], "=") catch {
+                NotFound => fail Fault { msg: "expected TYPE=FILE, got ${rest[i]}", usage: true }
+            }
+            parts.push(Part { kind: pair.before.clone(), raw: read_saved(pair.after)? })
+        }
+        doc = dump_parts(parts) catch {
+            Fault { msg, usage } => fail Fault { msg, usage }
+            e => fail fault(explain(e))
+        }
+    } else {
+        if rest.len() > 2 { fail Fault { msg: "one file at a time, except with facts", usage: true } }
+        let raw = read_saved(rest[1])?
+        doc = dump_one(rest[0], raw) catch {
+            Fault { msg, usage } => fail Fault { msg, usage }
+            e => fail fault("${rest[1]}: ${explain(e)}")
+        }
+    }
+    if json { doc.to_json() } else { doc.to_text() }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let out = run(std.os.args())?
+            std.sys.Stdio.write_out(std.bytes.of_str(out)) catch {
+                std.sys.IoError { .. } => fail fault("cannot write the output")
+            }
+            0
+        } catch {
+            Fault { msg, usage } => {
+                std.sys.Stdio.eprintln("pricolici-dump: $msg")
+                if usage { std.sys.Stdio.eprintln(USAGE) }
+                if usage { 2 } else { 1 }
+            }
+        }
+    }
+}

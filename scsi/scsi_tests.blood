@@ -1,0 +1,304 @@
+namespace pricolici.scsi
+
+/// `n` arbitrary bytes from one seed (splitmix64).
+priv fn noise(seed: u64, n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let state = seed
+    for _ in 0..n {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15)
+        let z = (state ^ (state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9)
+        out.push(((z ^ (z >> 27)) >> 56).to_u8())
+    }
+    out
+}
+
+/// Every prefix goes through every decoder; none may trap. The results are used, so that
+/// the accessors run too.
+priv fn check_every_length(raw: [u8]) -> bool {
+    let good = true
+    for n in 0..=raw.len() {
+        let part = raw[0..n]
+        let _ = (try SupportedPages.decode(part))
+        let _ = (try UnitSerial.decode(part))
+        let _ = (try DeviceIdentification.decode(part))
+        let _ = (try BlockCharacteristics.decode(part))
+        if (try Capacity16.decode(part)) is .Ok(c) {
+            let _ = c.size_bytes()
+            if n < CAPACITY_SIZE { good = false }
+        }
+        if (try Inquiry.decode(part)) is .Ok(_) && n < INQUIRY_SIZE { good = false }
+        if (try Sense.decode(part)) is .Ok(s) {
+            let _ = s.progress()
+            if n < SENSE_HEADER { good = false }
+        }
+    }
+    good
+}
+
+test "arbitrary bytes at every length never trap" {
+    verify.property(seed: 31, trials: 60) { mut t => check_every_length(noise(t.draw<u64>(), 280)) }
+}
+
+test "arbitrary bytes behind a valid header never trap" {
+    verify.property(seed: 32, trials: 400) { mut t =>
+        let raw = noise(t.draw<u64>(), 100)
+        let heads: Vec<[u8; 2]> = [[0x00, 0x00], [0x00, 0x80], [0x00, 0x83], [0x00, 0xb1], [0x70, 0], [0xf1, 0], [0x72, 0], [0x73, 0]]
+        let h = heads[t.pick(8)]
+        raw[0] = h[0]
+        raw[1] = h[1]
+        if h[0] == 0 {
+            raw[2] = 0
+            raw[3] = t.uint_span(0, 96).to_u8()
+            raw[7] = t.uint_span(0, 40).to_u8()
+        } else {
+            raw[7] = t.uint_span(0, 120).to_u8()
+            raw[9] = t.uint_span(0, 14).to_u8()
+        }
+        check_every_length(raw)
+    }
+}
+
+test "standard INQUIRY" {
+    provide { std.sys.SystemFs } {
+        let raw = pricolici.fixture.load("fixtures/scsi/inquiry.hex")?.bytes
+        let i = Inquiry.decode(raw)?
+        assert i.qualifier == 0 && i.device_type == 0
+        assert i.removable && i.protect && i.enclosure_services
+        assert i.version == 6 && i.response_format == 2 && i.additional_length == 91
+        assert i.vendor.text() == .Some("ATA")
+        assert i.product.text() == .Some("PRICOLICI SYNTH")
+        assert i.revision.text() == .Some("1.23")
+        raw[0] = 0x7f
+        let absent = Inquiry.decode(raw)?
+        assert absent.qualifier == 3 && absent.device_type == 0x1f
+        assert (try Inquiry.decode(raw[0..35])) == .Err(.Short { need: 36, got: 35 })
+        raw[4] = 30
+        assert (try Inquiry.decode(raw)) == .Err(.BadLength { at: 4, declared: 30 })
+    }
+}
+
+test "VPD pages 00h, 80h and B1h" {
+    provide { std.sys.SystemFs } {
+        let raw = pricolici.fixture.load("fixtures/scsi/vpd-supported-pages.hex")?.bytes
+        let p = SupportedPages.decode(raw)?
+        assert p.pages == [0x00, 0x80, 0x83, 0xb1]
+        assert p.has(0x83) && !p.has(0xb0)
+        assert (try UnitSerial.decode(raw)) == .Err(.Mismatch { at: 1, want: 0x80, got: 0 })
+        raw[2] = 1
+        assert (try SupportedPages.decode(raw)) == .Err(.Short { need: 264, got: 8 })
+        let s = UnitSerial.decode(pricolici.fixture.load("fixtures/scsi/vpd-unit-serial.hex")?.bytes)?
+        assert s.serial.text() == .Some("SYNTH-SCSI-001")
+        assert s.serial.raw.len() == 20
+        let block = pricolici.fixture.load("fixtures/scsi/vpd-block-characteristics.hex")?.bytes
+        let b = BlockCharacteristics.decode(block)?
+        assert b.rotation == .Rpm(7200) && b.form_factor == 3 && b.zoned == 2
+        for c in [(0u16, RotationRate.NotReported), (1u16, .NonRotating), (2u16, .Unknown(2)), (0x0400u16, .Unknown(0x0400)), (0x0401u16, .Rpm(0x0401)), (0xfffeu16, .Rpm(0xfffe)), (0xffffu16, .Unknown(0xffff))] {
+            block[4] = (c.0 >> 8).to_u8()
+            block[5] = (c.0 & 0xff).to_u8()
+            assert BlockCharacteristics.decode(block)?.rotation == c.1
+        }
+        block[3] = 0x3b
+        assert (try BlockCharacteristics.decode(block)) == .Err(.BadLength { at: 2, declared: 0x3b })
+    }
+}
+
+test "device identification" {
+    provide { std.sys.SystemFs } {
+        let raw = pricolici.fixture.load("fixtures/scsi/vpd-device-identification.hex")?.bytes
+        let d = DeviceIdentification.decode(raw)?.designators
+        assert d.len() == 5
+        assert d[0].kind is .VendorSpecific && d[0].code_set is .Ascii && d[0].data.len() == 20
+        assert d[1].kind is .T10VendorId && d[1].data.len() == 28
+        assert d[2].kind is .Naa && d[2].code_set is .Binary && d[2].association is .LogicalUnit
+        assert d[2].protocol is .NotReported
+        assert d[2].data == [0x51, 0xa2, 0xb3, 0xc4, 0xd5, 0xe6, 0xf7, 0x08]
+        assert d[3].association is .TargetPort && d[3].protocol == .Value(6)
+        assert d[4].kind is .ScsiNameString && d[4].code_set is .Utf8 && d[4].association is .TargetDevice
+        // The first designator claims more than the page holds.
+        raw[7] = 0xff
+        assert (try DeviceIdentification.decode(raw)) == .Err(.BadLength { at: 7, declared: 255 })
+        // Two bytes are left over after the only descriptor.
+        assert (try DeviceIdentification.decode([0u8, 0x83, 0, 6, 1, 3, 0, 0, 1, 3])) == .Err(.BadLength { at: 2, declared: 6 })
+        let odd = DeviceIdentification.decode([0u8, 0x83, 0, 5, 0x0f, 0x3f, 0, 1, 0xaa])?.designators
+        assert odd[0].kind == .Unknown(15) && odd[0].code_set == .Unknown(15) && odd[0].association == .Unknown(3)
+        // SPC-3 7.6.3.1: with PIV set, the protocol still counts for ports and devices only.
+        for a in 0..4 {
+            let flags = 0x80 | (a << 4).to_u8() | 3
+            let one = DeviceIdentification.decode([0u8, 0x83, 0, 5, 0x61, flags, 0, 1, 0xaa])?.designators
+            assert (one[0].protocol == .Value(6)) == (a == 1 || a == 2)
+            assert (one[0].protocol is .NotReported) == (a == 0 || a == 3)
+        }
+    }
+}
+
+test "READ CAPACITY(16)" {
+    provide { std.sys.SystemFs } {
+        let raw = pricolici.fixture.load("fixtures/scsi/read-capacity-16.hex")?.bytes
+        let c = Capacity16.decode(raw)?
+        assert c.last_block == 0x0102_0304_0506_0707
+        assert c.blocks() == .Some(0x0102_0304_0506_0708)
+        assert c.block_bytes == 4096
+        assert c.protection_enabled && c.protection_field == 1
+        assert c.physical_exponent == 3
+        assert c.unmap_managed && c.unmapped_reads_zero
+        assert c.lowest_aligned_block == 0x0102
+        assert c.size_bytes() == .Some(pricolici.Counter128 { hi: 0x10, lo: 0x2030_4050_6070_8000 })
+        raw[9] = 0x01
+        assert Capacity16.decode(raw)?.block_bytes == 0x0001_1000
+        for i in 0..8 { raw[i] = 0xff }
+        let top = Capacity16.decode(raw)?
+        assert top.blocks() is .None && top.size_bytes() is .None
+    }
+}
+
+test "fixed sense data" {
+    provide { std.sys.SystemFs } {
+        let raw = pricolici.fixture.load("fixtures/scsi/sense-fixed-progress.hex")?.bytes
+        let s = Sense.decode(raw)?
+        assert s.format is .Fixed && !s.deferred && !s.truncated
+        assert s.key is .NotReady
+        assert s.asc == .Value(0x04) && s.ascq == .Value(0x1b)
+        assert s.information == .Value(0x0102_0304)
+        assert s.progress() == .Some(0x4001)
+        assert s.ata is .None && s.descriptors.is_empty()
+        // Cut after the sense code: the rest is not reported, and that is said.
+        let cut = Sense.decode(raw[0..14])?
+        assert cut.truncated && cut.asc == .Value(4) && cut.key_specific is .NotReported
+        assert Sense.decode(raw[0..8])?.asc is .NotReported
+        // Bytes past the declared length are not sense data.
+        raw[7] = 4
+        let short = Sense.decode(raw)?
+        assert !short.truncated && short.asc is .NotReported
+        raw[0] = 0x71
+        let old = Sense.decode(raw)?
+        assert old.deferred && old.information is .NotReported
+        raw[2] = 0x0f
+        assert Sense.decode(raw)?.key is .Completed
+        raw[2] = 0x0c
+        assert Sense.decode(raw)?.key == .Unknown(12)
+        raw[0] = 0x7f
+        assert (try Sense.decode(raw)) == .Err(.Mismatch { at: 0, want: 0x70, got: 0x7f })
+    }
+}
+
+test "ATA registers in fixed sense data" {
+    provide { std.sys.SystemFs } {
+        let raw = pricolici.fixture.load("fixtures/scsi/sense-fixed-ata.hex")?.bytes
+        let s = Sense.decode(raw)?
+        let want = AtaRegisters { extend: true, error: 4, count: 7, lba: 0x33_2211, device: 0x40, status: 0x51, high_bytes_lost: true }
+        assert s.ata == .Some(want)
+        assert s.information is .NotReported
+        raw[13] = 0
+        assert Sense.decode(raw)?.ata is .None
+    }
+}
+
+test "descriptor sense data with an ATA Status Return" {
+    provide { std.sys.SystemFs } {
+        let raw = pricolici.fixture.load("fixtures/scsi/sense-descriptor-ata.hex")?.bytes
+        let s = Sense.decode(raw)?
+        assert s.format is .Descriptor && s.key is .RecoveredError
+        assert s.asc == .Value(0) && s.ascq == .Value(0x1d)
+        assert s.descriptors.len() == 3
+        assert s.information == .Value(0x0102_0304_0506_0708)
+        assert s.key_specific == .Value(KeySpecific { flags: 0xc0, value: 0x1234 })
+        assert s.progress() is .None
+        let want = AtaRegisters { extend: true, error: 4, count: 0x0a0b, lba: 0x100e_0c11_0f0d, device: 0x40, status: 0x51, high_bytes_lost: false }
+        assert s.ata == .Some(want)
+        // Without the extend bit the high bytes are not part of the values.
+        raw[10] = 0
+        let .Some(low) = Sense.decode(raw)?.ata else { return assert false }
+        assert !low.extend && low.count == 0x0b && low.lba == 0x11_0f0d
+        // A cut buffer loses its last descriptor.
+        let cut = Sense.decode(raw[0..41])?
+        assert cut.truncated && cut.descriptors.len() == 2 && cut.key_specific is .NotReported
+        // A descriptor that runs past the declared end is malformed.
+        raw[7] = 33
+        assert (try Sense.decode(raw)) == .Err(.BadLength { at: 35, declared: 6 })
+        raw[7] = 15
+        assert (try Sense.decode(raw)) == .Err(.BadLength { at: 7, declared: 15 })
+        // An unknown descriptor is kept, and a short ATA one yields no registers.
+        let odd = Sense.decode([0x72u8, 5, 0x24, 0, 0, 0, 0, 7, 0x80, 1, 0xee, 9, 2, 1, 2])?
+        assert odd.descriptors.len() == 2 && odd.descriptors[0].kind == 0x80
+        assert odd.descriptors[0].data == [0xee] && odd.ata is .None
+    }
+}
+
+test "SCSI flags are read one bit at a time" {
+    for n in 0..8 {
+        let one = (1u64 << n).to_u8()
+        let raw: Vec<u8> = Vec.filled(CAPACITY_SIZE, 0)
+        raw[12] = one
+        let p = Capacity16.decode(raw)?
+        assert p.protection_enabled == (n == 0)
+        assert p.protection_field.to_u64() == (one.to_u64() >> 1) & 7
+        raw[12] = 0
+        raw[13] = one
+        assert Capacity16.decode(raw)?.physical_exponent == one & 0x0f
+        raw[13] = 0
+        raw[14] = one
+        let c = Capacity16.decode(raw)?
+        assert c.unmap_managed == (n == 7)
+        assert c.unmapped_reads_zero == (n == 6)
+        let std_inquiry: Vec<u8> = Vec.filled(INQUIRY_SIZE, 0)
+        std_inquiry[1] = one
+        std_inquiry[3] = one
+        std_inquiry[4] = 31
+        std_inquiry[5] = one
+        std_inquiry[6] = one
+        let i = Inquiry.decode(std_inquiry)?
+        assert i.removable == (n == 7)
+        assert i.response_format == one & 0x0f
+        assert i.protect == (n == 0)
+        assert i.enclosure_services == (n == 6)
+        let fixed: Vec<u8> = Vec.filled(18, 0)
+        fixed[0] = 0x70
+        fixed[7] = 10
+        fixed[15] = one
+        assert (Sense.decode(fixed)?.key_specific is .Value(_)) == (n == 7)
+        // The same three flags in the ATA form of fixed sense data.
+        fixed[8] = one
+        fixed[13] = 0x1d
+        let .Some(a) = Sense.decode(fixed)?.ata else { return assert false }
+        assert a.extend == (n == 7)
+        assert a.high_bytes_lost == (n == 5 || n == 6)
+        // Descriptor format: information, then sense key specific.
+        let parts: Vec<u8> = Vec.filled(28, 0)
+        parts[0] = 0x72
+        parts[7] = 20
+        parts[9] = 10
+        parts[10] = one
+        parts[20] = 2
+        parts[21] = 6
+        parts[24] = one
+        let s = Sense.decode(parts)?
+        assert (s.information is .Value(_)) == (n == 7)
+        assert (s.key_specific is .Value(_)) == (n == 7)
+        let ata: Vec<u8> = Vec.filled(22, 0)
+        ata[0] = 0x72
+        ata[7] = 14
+        ata[8] = 9
+        ata[9] = 12
+        ata[10] = one
+        let .Some(r) = Sense.decode(ata)?.ata else { return assert false }
+        assert r.extend == (n == 0)
+    }
+}
+
+test "sense response codes, and the key specific flags as sent" {
+    for code in 0x70..0x74 {
+        let raw: Vec<u8> = Vec.filled(18, 0)
+        raw[0] = code.to_u8()
+        raw[1] = if code == 0x72 { 1 } else { 0 }
+        raw[7] = if code < 0x72 { 10 } else { 0 }
+        raw[15] = 0xc5
+        let s = Sense.decode(raw)?
+        assert (s.format is .Fixed) == (code < 0x72)
+        assert s.deferred == (code == 0x71 || code == 0x73)
+        if code < 0x72 { assert s.key_specific == .Value(KeySpecific { flags: 0xc5, value: 0 }) }
+    }
+}
+
+test "a wrong VPD page names the page it found" {
+    assert (try UnitSerial.decode([0u8, 0x83, 0, 0])) == .Err(.Mismatch { at: 1, want: 0x80, got: 0x83 })
+}

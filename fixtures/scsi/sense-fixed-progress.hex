@@ -1,0 +1,19 @@
+pricolici-fixture 1
+kind: synthetic
+structure: scsi sense
+source: hand-built from the SPC-4, SBC-3 and SAT-3 layouts that the Linux kernel, sg3_utils and smartmontools agree on
+redacted: none
+size: 18
+
+# fixed, current, VALID
+0000: f0
+# NOT READY
+0002: 02
+# information
+0003: 01 02 03 04
+# 10 more bytes
+0007: 0a
+# sanitize in progress
+000c: 04 1b
+# SKSV, progress 4001h
+000f: 80 40 01

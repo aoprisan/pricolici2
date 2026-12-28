@@ -1,0 +1,148 @@
+namespace pricolici.nvme
+
+/// How a format performs next to the namespace's others. NVM CS 1.3, Figure 125, bits 25:24 (RP).
+@derive(Copy, Eq, Show)
+pub enum RelativePerformance { Best, Better, Good, Degraded }
+
+/// One supported LBA format. NVM CS 1.3, Figure 125.
+@derive(Copy, Eq, Show)
+pub struct LbaFormat {
+    /// Its Format Index: the position in the list, from 0.
+    pub index: u8
+    /// Bits 15:00 (MS): metadata bytes per block.
+    pub metadata_bytes: u16
+    /// Bits 23:16 (LBADS): block size as a power of two. Zero means not currently available.
+    pub data_shift: u8
+    /// Bits 25:24 (RP).
+    pub performance: RelativePerformance
+}
+
+/// Block size in bytes. `.None` if the format is unavailable (0), below the
+/// 512-byte minimum that the specification sets, or too large for a `u64`.
+pub fn LbaFormat.data_bytes(f: LbaFormat) -> Option<u64> {
+    let shift = f.data_shift.to_u64()
+    if shift < 9 || shift > 63 { return .None }
+    .Some(1u64 << shift)
+}
+
+/// What reading a deallocated block returns. NVM CS 1.3, Figure 123, DLFEAT bits 2:0 (DRB).
+@derive(Copy, Eq, Show)
+pub enum DeallocatedRead {
+    /// 000b
+    NotReported
+    /// 001b: all bytes 00h.
+    Zeros
+    /// 010b: all bytes FFh.
+    Ones
+    Unknown(u8)
+}
+
+/// Protection information in use. NVM CS 1.3, Figure 123, DPS bits 2:0 (PIT).
+@derive(Copy, Eq, Show)
+pub enum ProtectionType { None, Type1, Type2, Type3, Unknown(u8) }
+
+/// Identify Namespace data structure for the NVM Command Set (CNS 00h). NVM CS 1.3, Figure 123.
+@derive(Eq, Show)
+pub struct IdentifyNamespace {
+    /// Bytes 07:00 (NSZE), in logical blocks. All-zero data describes an inactive namespace.
+    pub size_blocks: u64
+    /// Bytes 15:08 (NCAP), in logical blocks.
+    pub capacity_blocks: u64
+    /// Bytes 23:16 (NUSE), in logical blocks.
+    pub used_blocks: u64
+    /// Byte 24 bit 0 (NSFEAT.THINP).
+    pub thin_provisioning: bool
+    /// Byte 26 (FLBAS). Bits 3:0 are the low bits of the index. Bits 6:5 are the high bits, which
+    /// count only if there are more than 16 formats.
+    pub format_index: u8
+    /// Byte 26 bit 4 (FLBAS.MTELBA): metadata sits at the end of each block.
+    pub metadata_extended: bool
+    /// Byte 29 bits 2:0 (DPS.PIT).
+    pub protection: ProtectionType
+    /// Byte 32 (FPI): bit 7 says it is supported, bits 6:0 are the percentage left to format.
+    /// Base 2.4, "I/O Command Set Independent Identify Namespace", byte 03.
+    pub format_percent_remaining: pricolici.Reported<u8>
+    /// Byte 33 bits 2:0 (DLFEAT.DRB).
+    pub deallocated_read: DeallocatedRead
+    /// Bytes 63:48 (NVMCAP), in bytes. Optional: zero is taken as not reported, because this
+    /// structure does not say whether the controller supports the field.
+    pub allocated_bytes: pricolici.Reported<pricolici.Counter128>
+    /// Bytes 119:104 (NGUID), 16 bytes, big-endian. All zero means not reported.
+    pub nguid: pricolici.Reported<Vec<u8>>
+    /// Bytes 127:120 (EUI64), 8 bytes, big-endian. All zero means not reported.
+    pub eui64: pricolici.Reported<Vec<u8>>
+    /// Bytes 383:128 (LBAF0 to LBAF63). There are NLBAF (byte 25) + 1 + NULBAF (byte 82)
+    /// of them, at most 64.
+    pub formats: Vec<LbaFormat>
+}
+
+priv fn identifier(raw: [u8]) -> pricolici.Reported<Vec<u8>> {
+    for b in raw {
+        if b != 0 { return .Value(raw.to_vec()) }
+    }
+    .NotReported
+}
+
+/// The format in use, or `.None` if the drive points past the end of its own list.
+pub fn IdentifyNamespace.current_format(n: IdentifyNamespace) -> Option<LbaFormat> {
+    n.formats.get_cloned(n.format_index.to_u64())
+}
+
+/// The namespace size in bytes, or `.None` if the block size is unknown.
+pub fn IdentifyNamespace.size_bytes(n: IdentifyNamespace) -> Option<pricolici.Counter128> {
+    let format = n.current_format() ?? { return .None }
+    let block = format.data_bytes() ?? { return .None }
+    let wide = std.u64.mul_wide(n.size_blocks, block)
+    .Some(pricolici.Counter128 { lo: wide.lo, hi: wide.hi })
+}
+
+pub fn IdentifyNamespace.decode(raw: [u8]) -> IdentifyNamespace fails { pricolici.DecodeError } {
+    if raw.len() < IDENTIFY_SIZE { fail .Short { need: IDENTIFY_SIZE, got: raw.len() } }
+    let declared = raw[25].to_u64() + 1 + raw[82].to_u64()
+    let count = if declared > 64 { 64 } else { declared }
+    let formats: Vec<LbaFormat> = []
+    for i in 0..count {
+        let at = 128 + i * 4
+        formats.push(LbaFormat {
+            index: i.to_u8()
+            metadata_bytes: std.bytes.load_u16_le(raw, at)
+            data_shift: raw[at + 2]
+            performance: match raw[at + 3] & 3 {
+                0 => .Best
+                1 => .Better
+                2 => .Good
+                _ => .Degraded
+            }
+        })
+    }
+    let flbas = raw[26]
+    let low = flbas & 0x0f
+    let fpi = raw[32]
+    let nvmcap = counter_at(raw, 48)
+    IdentifyNamespace {
+        size_blocks: std.bytes.load_u64_le(raw, 0)
+        capacity_blocks: std.bytes.load_u64_le(raw, 8)
+        used_blocks: std.bytes.load_u64_le(raw, 16)
+        thin_provisioning: raw[24] & 1 == 1
+        format_index: if count > 16 { low | ((flbas >> 1) & 0x30) } else { low }
+        metadata_extended: flbas & 0x10 != 0
+        protection: match raw[29] & 7 {
+            0 => .None
+            1 => .Type1
+            2 => .Type2
+            3 => .Type3
+            n => .Unknown(n)
+        }
+        format_percent_remaining: if fpi & 0x80 == 0 { .Unsupported } else { .Value(fpi & 0x7f) }
+        deallocated_read: match raw[33] & 7 {
+            0 => .NotReported
+            1 => .Zeros
+            2 => .Ones
+            n => .Unknown(n)
+        }
+        allocated_bytes: if is_zero(nvmcap) { .NotReported } else { .Value(nvmcap) }
+        nguid: identifier(raw[104..120])
+        eui64: identifier(raw[120..128])
+        formats
+    }
+}
