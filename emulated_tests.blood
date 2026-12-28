@@ -48,6 +48,10 @@ test "emulated ATA drives" {
         let a = ata.SmartData.decode(emulated("ata-smart-data")?)?
         let t = ata.SmartThresholds.decode(emulated("ata-smart-thresholds")?)?
         assert a.checksum_valid && t.checksum_valid && a.revision == 1
+        // From smartctl: status 130, short 2 minutes, extended 54 minutes, no conveyance test.
+        assert a.offline_status is .Completed && a.self_test is .NoErrorOrNoStatus
+        assert a.offline_capability.raw == 25 && a.smart_capability == 3 && a.error_logging
+        assert a.short_test_minutes == .Value(2) && a.extended_test_minutes == .Value(54) && a.conveyance_test_minutes is .Unsupported
         assert a.attributes.len() == 7 && t.thresholds.len() == 7
         let heat = a.attributes[6]
         assert heat.id == 190 && heat.current == 69 && heat.worst == 69 && heat.flags == 3

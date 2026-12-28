@@ -253,6 +253,26 @@ pub fn dump_ata_smart(mut d: Doc, s: pricolici.ata.SmartData) {
         d.close()
     }
     d.close()
+    d.text("offline_status", tag("${s.offline_status}"))
+    d.text("self_test", tag("${s.self_test}"))
+    d.reported("self_test_percent_remaining", s.self_test_percent_remaining, { n => .Num(n.to_u64()) })
+    let c = s.offline_capability
+    d.open("offline_capability")
+    d.text("raw", hex(c.raw.to_u64(), 2))
+    d.flag("execute_immediate", c.execute_immediate)
+    d.flag("aborts_on_command", c.aborts_on_command)
+    d.flag("read_scanning", c.read_scanning)
+    d.flag("self_test", c.self_test)
+    d.flag("conveyance_self_test", c.conveyance_self_test)
+    d.flag("selective_self_test", c.selective_self_test)
+    d.close()
+    d.text("smart_capability", hex(s.smart_capability.to_u64(), 4))
+    d.flag("saves_data", s.saves_data)
+    d.flag("autosave_command", s.autosave_command)
+    d.flag("error_logging", s.error_logging)
+    d.reported("short_test_minutes", s.short_test_minutes, { n => .Num(n.to_u64()) })
+    d.reported("extended_test_minutes", s.extended_test_minutes, { n => .Num(n.to_u64()) })
+    d.reported("conveyance_test_minutes", s.conveyance_test_minutes, { n => .Num(n.to_u64()) })
 }
 
 pub fn dump_ata_thresholds(mut d: Doc, s: pricolici.ata.SmartThresholds) {

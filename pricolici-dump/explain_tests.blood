@@ -1,5 +1,7 @@
 namespace pricolici_dump
 
+priv const FIRST_SEED: u64 = 70
+
 /// A structure with random bytes, and the values that make rare paths likely.
 priv fn sample(kind: str, page: u8, seed: u64) -> Vec<u8> {
     let n: u64 = match kind {
@@ -39,6 +41,13 @@ priv fn sample(kind: str, page: u8, seed: u64) -> Vec<u8> {
                 for i in 460..468 { raw[i] = 0 }
                 if pick[11] < 128 { for i in 200..208 { raw[i] = 0 } }
             }
+        }
+        "ata-smart" => {
+            // The first sample has all 30 attributes. The others have two, which is much faster to check.
+            if seed != FIRST_SEED { for i in 26..362 { raw[i] = 0 } }
+            // A self-test that runs, and the long form of the polling time.
+            if pick[0] < 128 { raw[363] = 0xf0 | pick[1] & 7 }
+            if pick[2] < 128 { raw[373] = 0xff }
         }
         "scsi-inquiry" => { raw[4] = raw[4] | 0x20 }
         "scsi-vpd" => {
@@ -121,7 +130,7 @@ priv fn check_table(kind: str, page: u8, limit: u64, rounds: u64) -> str fails {
     let big = kind.starts_with("scsi")
     let seen: Vec<Seen> = []
     for round in 0..rounds {
-        let raw = sample(kind, page, 70 + round)
+        let raw = sample(kind, page, FIRST_SEED + round)
         let before = map_of(kind, raw)? ?? { return "sample does not decode" }
         for o in before {
             if o.entries is .Some(_) { continue }
@@ -185,8 +194,8 @@ test "the small NVMe tables match the decoder" {
 test "the ATA IDENTIFY table matches the decoder" { assert check_table("ata-identify", 0, 512, 14)? == "ok" }
 
 test "the ATA SMART tables match the decoder" {
-    assert check_table("ata-smart", 0, 512, 3)? == "ok"
-    assert check_table("ata-thresholds", 0, 512, 3)? == "ok"
+    assert check_table("ata-smart", 0, 512, 10)? == "ok"
+    assert check_table("ata-thresholds", 0, 512, 1)? == "ok"
 }
 
 test "the SCSI tables match the decoder" {

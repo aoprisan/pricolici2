@@ -166,7 +166,7 @@ trim | w169.0 | w169 | TRIM supported
 world_wide_name | w108-111 | w87.8, w87.14-15 | world wide name
 checksum | w255 | w0-254 | integrity word"
 
-priv const ATA_SMART: str = "vendor specific; layout as in smartmontools and openSeaChest
+priv const ATA_SMART: str = "ACS-3 Revision 5 (draft), Tables 130 to 133; attributes are vendor specific, layout as in smartmontools and openSeaChest
 revision | 0-1 | | structure revision
 checksum_valid | 511 | 0-510 | checksum
 attributes | 2-361 | | entries with an ID other than 0
@@ -180,7 +180,24 @@ attributes[*].current | +3 | | normalized value
 attributes[*].worst | +4 | | worst normalized value
 attributes[*].raw_bytes | +5-10 | | vendor specific
 attributes[*].raw_u48 | +5-10 | | vendor specific
-attributes[*].reserved | +11 | | reserved"
+attributes[*].reserved | +11 | | reserved
+offline_status | 362 | | off-line data collection status
+self_test | 363.4-7 | | self-test execution status
+self_test_percent_remaining | 363.0-3 | 363.4-7 | percent self-test remaining, in tens
+offline_capability.raw | 367 | | off-line data collection capability
+offline_capability.execute_immediate | 367.0 | | EXECUTE OFF-LINE IMMEDIATE IMPLEMENTED
+offline_capability.aborts_on_command | 367.2 | | ABORT/RESTART OFF-LINE BY HOST
+offline_capability.read_scanning | 367.3 | | OFF-LINE READ SCANNING IMPLEMENTED
+offline_capability.self_test | 367.4 | | SELF-TEST IMPLEMENTED
+offline_capability.conveyance_self_test | 367.5 | | CONVEYANCE SELF-TEST IMPLEMENTED
+offline_capability.selective_self_test | 367.6 | | SELECTIVE SELF-TEST IMPLEMENTED
+smart_capability | 368-369 | | SMART capability
+saves_data | 368-369.0 | | SMART capability
+autosave_command | 368-369.1 | | SMART capability
+error_logging | 370.0 | | error logging capability
+short_test_minutes | 372 | 367.4 | short self-test recommended polling time
+extended_test_minutes | 373, 375-376 | 367.4 | extended self-test recommended polling time
+conveyance_test_minutes | 374 | 367.5 | conveyance self-test recommended polling time"
 
 priv const ATA_THRESHOLDS: str = "vendor specific; layout as in smartmontools and openSeaChest
 revision | 0-1 | | structure revision

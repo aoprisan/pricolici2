@@ -165,6 +165,18 @@ def ata(d):
                                      x["flags"]["prefailure"], x["flags"]["updated_online"]) for x in ref["table"]])
     raw = {x["id"]: x["raw_u48"] for x in a["attributes"]}
     check(f"{d} raw values", raw, {x["id"]: x["raw"]["value"] for x in ref["table"]})
+    more, can = sm["ata_smart_data"], sm["ata_smart_data"]["capabilities"]
+    check(f"{d} offline status", a["offline_status"], {"was completed without error": "completed", "was never started": "never_started"}[more["offline_data_collection"]["status"]["string"]])
+    check(f"{d} self-test status", a["self_test"], {"completed without error": "no_error_or_no_status"}[more["self_test"]["status"]["string"]])
+    for kind in ("short", "extended", "conveyance"):
+        check(f"{d} {kind} test minutes", a[f"{kind}_test_minutes"], more["self_test"]["polling_minutes"].get(kind))
+    c = a["offline_capability"]
+    check(f"{d} capability bytes", [c["raw"], a["smart_capability"]], can["values"])
+    for ours, theirs in {"execute_immediate": "exec_offline_immediate", "read_scanning": "offline_surface_scan", "self_test": "self_tests",
+                         "conveyance_self_test": "conveyance_self_test", "selective_self_test": "selective_self_test"}.items():
+        check(f"{d} {ours}", c[ours], can[f"{theirs}_supported"])
+    check(f"{d} aborts on command", c["aborts_on_command"], can["offline_is_aborted_upon_new_cmd"])
+    check(f"{d} error logging", a["error_logging"], can["error_logging_supported"])
     check(f"{d} SMART checksums", (a["checksum_valid"], t["checksum_valid"]), (True, True))
 
 

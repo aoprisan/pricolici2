@@ -68,7 +68,7 @@ calls the bytes after the normalized value, including `worst` and the raw value,
 
 | Field | Reason |
 |---|---|
-| ATA SMART READ DATA outside the attribute table (self-test status, times, capabilities) | not asked for |
+| ATA SMART READ DATA bytes 364 to 366 and 371 | vendor specific in ACS-3; older standards kept the off-line collection time there |
 | ATA IDENTIFY word 59 bit 11, and the meaning of the major version word 80 | not needed yet; word 59 is kept raw |
 | Vendor meaning of SMART raw values | not standard; only a small, marked table of usual names exists |
 | NVMe command-specific status codes from 80h up, and the key-value and fabrics codes | the meaning depends on the command |

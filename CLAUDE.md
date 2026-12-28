@@ -56,5 +56,7 @@ values out. It is the base for later drive diagnostics and erasure verification 
 
 ## Phases
 
-All are done: 0 scaffold, 1 NVMe, 2 ATA, 3 SCSI/SAT, 4 `DriveFacts`, 5 `pricolici-dump`. The layout and
-API are in `docs/DESIGN.md`. Next: real captures, and the checks listed in `OPEN_QUESTIONS.md`.
+All are done: 0 scaffold, 1 NVMe, 2 ATA, 3 SCSI/SAT, 4 `DriveFacts`, 5 `pricolici-dump`. Added since: emulated
+drives, conflicts and differences, `--explain`, sampling. A new or moved field also needs its line in
+`pricolici-dump/explain.blood`. The layout and API are in `docs/DESIGN.md`. Next: real captures, and the
+checks listed in `OPEN_QUESTIONS.md`.

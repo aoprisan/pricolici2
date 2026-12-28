@@ -19,7 +19,7 @@ repository needs exactly version 0.0.25.
 | Namespace | Structures |
 |---|---|
 | `pricolici.nvme` | Identify Controller, Identify Namespace, SMART / Health log, Sanitize Status log, completion status |
-| `pricolici.ata` | IDENTIFY DEVICE, SMART attributes and thresholds |
+| `pricolici.ata` | IDENTIFY DEVICE, SMART attributes, thresholds, self-test status and capabilities |
 | `pricolici.scsi` | standard INQUIRY, VPD pages 00h, 80h, 83h and B1h, READ CAPACITY(16), fixed and descriptor sense data with the ATA registers |
 | `pricolici` | `DriveFacts`: what all of these say about one drive, each value with its source; where these claims contradict each other; what changed between two looks |
 | `pricolici` | `leftover_limit`, `sample_size`: how much leftover data a random sample of blocks can miss |
@@ -42,7 +42,8 @@ Short or malformed input gives a `pricolici.DecodeError`. Reserved values are ke
 | NVMe decoders | yes; offsets checked against the specification text and libnvme | yes; Identify and SMART compared with nvme-cli | **no** |
 | ATA decoders | yes; IDENTIFY compared by hand with `hdparm --Istdin` | yes; compared with smartctl and hdparm | **no** |
 | SCSI/SAT decoders | yes; all but READ CAPACITY compared by hand with sg3_utils | yes; compared with sg3_utils | **no** |
-| `DriveFacts`, `pricolici-dump` | yes | the program only | **no** |
+| `DriveFacts`, conflicts and differences | yes | partly | **no** |
+| `pricolici-dump` | yes; the tables of `--explain` are compared with the decoders bit by bit | yes | **no** |
 
 [`tools/emulated`](tools/emulated/README.md) makes that comparison: more than 400 values from nine emulated drives.
 Emulated drives have no Security or Sanitize feature, so those parts are tested on synthetic data only.
