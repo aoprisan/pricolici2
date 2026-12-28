@@ -1,0 +1,22 @@
+namespace pricolici
+
+priv fn field(s: str) -> RawText { RawText { raw: std.bytes.of_str(s) } }
+
+test "RawText trims padding and refuses unprintable bytes" {
+    assert field("  WD-123  ").text() == .Some("WD-123")
+    assert field("AB\0\0").text() == .Some("AB")
+    assert field("A B").text() == .Some("A B")
+    assert field("    ").text() == .Some("")
+    assert field("").text() == .Some("")
+    assert field("A\tB").text() is .None
+    assert field("A\0B").text() is .None
+    assert RawText { raw: [0x41, 0xff] }.text() is .None
+    assert RawText { raw: [0x20, 0x7e, 0x7f] }.text() is .None
+}
+
+test "has_bit reads one bit and never traps" {
+    assert has_bit(1, 0) && !has_bit(1, 1)
+    assert has_bit(0x8000_0000_0000_0000, 63)
+    assert !has_bit(std.u64.MAX, 64)
+    assert !has_bit(std.u64.MAX, std.u64.MAX)
+}

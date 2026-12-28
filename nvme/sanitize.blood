@@ -1,0 +1,136 @@
+namespace pricolici.nvme
+
+/// Length of the Sanitize Status log page (LID 81h). Base 2.4, Figure 312.
+pub const SANITIZE_SIZE: u64 = 512
+
+/// Status of the most recent sanitize operation. Base 2.4, Figure 312, SSTAT bits 02:00 (SOS).
+@derive(Copy, Eq, Show)
+pub enum SanitizeState {
+    /// 000b: never started.
+    NeverStarted
+    /// 001b: completed successfully.
+    Completed
+    /// 010b: in progress, including media verification and the deallocation after it.
+    InProgress
+    /// 011b: failed.
+    Failed
+    /// 100b: completed successfully, but the media was deallocated although the
+    /// command asked for no deallocation.
+    CompletedUnexpectedDeallocation
+    /// 101b to 111b are reserved.
+    Unknown(u8)
+}
+
+/// A state of the Sanitize Operation State Machine. Base 2.4, Figure 312, byte 36 (SANS and FAILS).
+@derive(Copy, Eq, Show)
+pub enum SanitizePhase {
+    /// 0h. Also sent by every controller without verification support.
+    Idle
+    RestrictedProcessing
+    RestrictedFailure
+    UnrestrictedProcessing
+    UnrestrictedFailure
+    MediaVerification
+    PostVerificationDeallocation
+    Unknown(u8)
+}
+
+/// Sanitize Status log page (LID 81h). Base 2.4, Figure 312.
+/// Estimated times are in seconds. FFFFFFFFh means not reported, and zero is a real value.
+@derive(Eq, Show)
+pub struct SanitizeStatus {
+    /// SSTAT bits 02:00 (SOS).
+    pub state: SanitizeState
+    /// Bytes 01:00 (SPROG) as sent.
+    pub progress_raw: u16
+    /// Bytes 01:00 (SPROG): parts of 65,536 done. A value only while a sanitize is in progress
+    /// and not in media verification; at other times the field holds FFFFh.
+    pub progress: pricolici.Reported<u16>
+    /// Bytes 03:02 (SSTAT), all bits.
+    pub status_raw: u16
+    /// SSTAT bits 07:03 (OPC): overwrite passes completed.
+    pub overwrite_passes: u8
+    /// SSTAT bit 08 (GDE): nothing has been written since manufacture or the last
+    /// successful sanitize.
+    pub global_data_erased: bool
+    /// SSTAT bit 09 (MVCNCLD).
+    pub verification_canceled: bool
+    /// SSTAT bit 10 (NDE).
+    pub namespace_data_erased: bool
+    /// SSTAT bit 11 (PRGD). It means something only if the Sanitize command
+    /// asked for a purge and the controller has `SanitizeSupport.purge_reporting`.
+    pub purged: bool
+    /// Bytes 07:04 (SCDW10): Command Dword 10 of the Sanitize command that ran.
+    pub command_dword_10: u32
+    /// Bytes 11:08 (ETO), for 16 passes.
+    pub overwrite_seconds: pricolici.Reported<u32>
+    /// Bytes 15:12 (ETBE).
+    pub block_erase_seconds: pricolici.Reported<u32>
+    /// Bytes 19:16 (ETCE).
+    pub crypto_erase_seconds: pricolici.Reported<u32>
+    /// Bytes 23:20 (ETODMM), with no-deallocate media modification.
+    pub overwrite_no_deallocate_seconds: pricolici.Reported<u32>
+    /// Bytes 27:24 (ETBENMM), with no-deallocate media modification.
+    pub block_erase_no_deallocate_seconds: pricolici.Reported<u32>
+    /// Bytes 31:28 (ETCENMM), with no-deallocate media modification.
+    pub crypto_erase_no_deallocate_seconds: pricolici.Reported<u32>
+    /// Byte 36 bits 3:0 (SANS).
+    pub phase: SanitizePhase
+    /// Byte 36 bits 7:4 (FAILS): where it failed. `Idle` unless `state` is `Failed`.
+    pub failed_phase: SanitizePhase
+}
+
+priv fn estimate(raw: [u8], at: u64) -> pricolici.Reported<u32> {
+    let seconds = std.bytes.load_u32_le(raw, at)
+    if seconds == 0xffff_ffff { .NotReported } else { .Value(seconds) }
+}
+
+priv fn sanitize_phase(raw: u8) -> SanitizePhase {
+    match raw {
+        0 => .Idle
+        1 => .RestrictedProcessing
+        2 => .RestrictedFailure
+        3 => .UnrestrictedProcessing
+        4 => .UnrestrictedFailure
+        5 => .MediaVerification
+        6 => .PostVerificationDeallocation
+        n => .Unknown(n)
+    }
+}
+
+pub fn SanitizeStatus.decode(raw: [u8]) -> SanitizeStatus fails { pricolici.DecodeError } {
+    if raw.len() < SANITIZE_SIZE { fail .Short { need: SANITIZE_SIZE, got: raw.len() } }
+    let status_raw = std.bytes.load_u16_le(raw, 2)
+    let s = status_raw.to_u64()
+    let state: SanitizeState = match s & 7 {
+        0 => .NeverStarted
+        1 => .Completed
+        2 => .InProgress
+        3 => .Failed
+        4 => .CompletedUnexpectedDeallocation
+        n => .Unknown(n.to_u8())
+    }
+    let progress_raw = std.bytes.load_u16_le(raw, 0)
+    let phase = sanitize_phase(raw[36] & 0x0f)
+    let running = state is .InProgress && !(phase is .MediaVerification)
+    SanitizeStatus {
+        state
+        progress_raw
+        progress: if running { .Value(progress_raw) } else { .NotReported }
+        status_raw
+        overwrite_passes: ((s >> 3) & 0x1f).to_u8()
+        global_data_erased: pricolici.has_bit(s, 8)
+        verification_canceled: pricolici.has_bit(s, 9)
+        namespace_data_erased: pricolici.has_bit(s, 10)
+        purged: pricolici.has_bit(s, 11)
+        command_dword_10: std.bytes.load_u32_le(raw, 4)
+        overwrite_seconds: estimate(raw, 8)
+        block_erase_seconds: estimate(raw, 12)
+        crypto_erase_seconds: estimate(raw, 16)
+        overwrite_no_deallocate_seconds: estimate(raw, 20)
+        block_erase_no_deallocate_seconds: estimate(raw, 24)
+        crypto_erase_no_deallocate_seconds: estimate(raw, 28)
+        phase
+        failed_phase: sanitize_phase(raw[36] >> 4)
+    }
+}

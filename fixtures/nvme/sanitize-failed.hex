@@ -1,0 +1,20 @@
+pricolici-fixture 1
+kind: synthetic
+structure: nvme sanitize status log
+source: hand-built from NVM Express Base Specification 2.4, Figure 312
+redacted: none
+size: 512
+
+# SPROG
+0000: ff ff
+# SSTAT: failed, verification canceled
+0002: 03 02
+# SCDW10 (example value)
+0004: 02 00 00 00
+# ETO, ETBE (not reported), ETCE (zero), then the three no-deallocate estimates
+0008: 01 02 03 04 ff ff ff ff 00 00 00 00 11 12 13 14
+0018: 21 22 23 24 31 32 33 34
+# ETPVDS, not reported
+0020: ff ff ff ff
+# SSI
+0024: 42

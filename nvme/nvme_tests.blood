@@ -1,0 +1,326 @@
+namespace pricolici.nvme
+
+priv fn c128(hi: u64, lo: u64) -> pricolici.Counter128 { pricolici.Counter128 { lo, hi } }
+
+/// `n` arbitrary bytes from one seed (splitmix64).
+priv fn noise(seed: u64, n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let state = seed
+    for _ in 0..n {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15)
+        let z = (state ^ (state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9)
+        out.push(((z ^ (z >> 27)) >> 56).to_u8())
+    }
+    out
+}
+
+priv fn fill(n: u64, b: u8) -> Vec<u8> { Vec.filled(n, b) }
+
+/// Decodes every prefix of `raw`. Only the full length may succeed.
+priv fn check_every_length(raw: [u8]) -> bool {
+    let good = true
+    for n in 0..=raw.len() {
+        let part = raw[0..n]
+        if (try IdentifyController.decode(part)).is_ok() != (n >= IDENTIFY_SIZE) { good = false }
+        if (try IdentifyNamespace.decode(part)).is_ok() != (n >= IDENTIFY_SIZE) { good = false }
+        if (try SmartLog.decode(part)).is_ok() != (n >= SMART_SIZE) { good = false }
+        if (try SanitizeStatus.decode(part)).is_ok() != (n >= SANITIZE_SIZE) { good = false }
+        if (try CompletionStatus.decode(part)).is_ok() != (n >= COMPLETION_SIZE) { good = false }
+    }
+    good
+}
+
+/// Runs the derived accessors too, since they calculate with device values.
+priv fn check_accessors(raw: [u8]) -> bool {
+    let c = (try IdentifyController.decode(raw)).ok() ?? { return false }
+    let n = (try IdentifyNamespace.decode(raw)).ok() ?? { return false }
+    let s = (try SmartLog.decode(raw)).ok() ?? { return false }
+    let _ = c.serial.text()
+    let _ = n.size_bytes()
+    for f in n.formats { let _ = f.data_bytes() }
+    "${s.host_reads}".len() > 0
+}
+
+test "every length from 0 to full size decodes or fails, never traps" {
+    verify.property(seed: 11, trials: 8) { mut t => check_every_length(noise(t.draw<u64>(), IDENTIFY_SIZE)) }
+    assert check_every_length(fill(IDENTIFY_SIZE, 0xff))
+    assert check_every_length(fill(IDENTIFY_SIZE, 0))
+}
+
+test "accessors never trap on arbitrary full-size data" {
+    verify.property(seed: 12, trials: 200) { mut t => check_accessors(noise(t.draw<u64>(), IDENTIFY_SIZE)) }
+    assert check_accessors(fill(IDENTIFY_SIZE, 0xff))
+}
+
+test "short input says how much was needed" {
+    let raw: [u8; 3] = [1, 2, 3]
+    assert (try IdentifyController.decode(raw)) == .Err(.Short { need: 4096, got: 3 })
+    assert (try SmartLog.decode(raw)) == .Err(.Short { need: 512, got: 3 })
+    assert (try CompletionStatus.decode(raw)) == .Err(.Short { need: 16, got: 3 })
+}
+
+test "Identify Controller fields" {
+    provide { std.sys.SystemFs } {
+        let c = IdentifyController.decode(pricolici.fixture.load("fixtures/nvme/identify-controller.hex")?.bytes)?
+        assert c.vendor_id == 0x1234
+        assert c.subsystem_vendor_id == 0x5678
+        assert c.serial.text() == .Some("SYNTH-0001")
+        assert c.serial.raw.len() == 20
+        assert c.model.text() == .Some("PRICOLICI SYNTHETIC SSD")
+        assert c.model.raw.len() == 40
+        assert c.firmware.text() == .Some("FW1.02")
+        assert c.controller_id == 0x0102
+        assert c.version == .Value(0x0002_0400)
+        assert c.controller_type is .Io
+        assert c.admin_commands == 0x010b
+        assert c.security_send_receive && c.namespace_management
+        assert c.warning_temperature == .Value(343)
+        assert c.critical_temperature == .Value(353)
+        assert c.total_capacity == .Value(c128(0x201f_1e1d_1c1b_1a19, 0x1817_1615_1413_1211))
+        assert c.unallocated_capacity == .Value(c128(0x302f_2e2d_2c2b_2a29, 0x2827_2625_2423_2221))
+        assert c.namespaces == 0xd4c3_b2a1
+        let want = SanitizeSupport {
+            raw: 0xa000_0023
+            crypto_erase: true
+            block_erase: true
+            overwrite: false
+            verification: false
+            namespace_verification: false
+            purge_reporting: true
+            no_deallocate_inhibited: true
+            no_deallocate_media: .Modified
+        }
+        assert c.sanitize == .Value(want)
+        let format = FormatSupport {
+            raw: 6
+            formats_all_namespaces: false
+            erases_all_namespaces: true
+            crypto_erase: true
+            broadcast_unsupported: false
+        }
+        assert c.format == .Value(format)
+    }
+}
+
+test "Identify Controller keeps zero, not reported and unsupported apart" {
+    let raw = fill(IDENTIFY_SIZE, 0)
+    let c = IdentifyController.decode(raw)?
+    assert c.version is .NotReported
+    assert c.controller_type is .NotReported
+    assert c.warning_temperature is .NotReported
+    assert c.total_capacity is .NotReported
+    assert c.unallocated_capacity is .NotReported
+    assert c.sanitize is .Unsupported
+    assert c.format is .Unsupported
+    // Namespace Management makes the capacity fields mandatory, so zero is then a value.
+    raw[256] = 0x0a
+    raw[111] = 0x7f
+    let d = IdentifyController.decode(raw)?
+    assert d.total_capacity == .Value(c128(0, 0))
+    assert d.controller_type == .Unknown(0x7f)
+    assert d.format is .Value(_)
+}
+
+test "each sanitize capability bit is read on its own" {
+    let raw = fill(IDENTIFY_SIZE, 0)
+    for bit in 0..32 {
+        for k in 0..4 { raw[328 + k] = 0 }
+        raw[328 + bit / 8] = (1u64 << (bit % 8)).to_u8()
+        let .Value(s) = IdentifyController.decode(raw)?.sanitize else { return assert false }
+        assert s.raw.to_u64() == 1u64 << bit
+        assert s.crypto_erase == (bit == 0)
+        assert s.block_erase == (bit == 1)
+        assert s.overwrite == (bit == 2)
+        assert s.verification == (bit == 3)
+        assert s.namespace_verification == (bit == 4)
+        assert s.purge_reporting == (bit == 5)
+        assert s.no_deallocate_inhibited == (bit == 29)
+        assert (s.no_deallocate_media is .NotModified) == (bit == 30)
+        assert (s.no_deallocate_media is .Modified) == (bit == 31)
+    }
+}
+
+test "Identify Namespace fields" {
+    provide { std.sys.SystemFs } {
+        let n = IdentifyNamespace.decode(pricolici.fixture.load("fixtures/nvme/identify-namespace.hex")?.bytes)?
+        assert n.size_blocks == 0x0102_0304_0506_0708
+        assert n.capacity_blocks == 0x1112_1314_1516_1718
+        assert n.used_blocks == 0x2122_2324_2526_2728
+        assert n.thin_provisioning
+        assert n.format_index == 1
+        assert n.metadata_extended
+        assert n.protection is .Type2
+        assert n.format_percent_remaining == .Value(25)
+        assert n.deallocated_read is .Zeros
+        assert n.allocated_bytes == .Value(c128(0x403f_3e3d_3c3b_3a39, 0x3837_3635_3433_3231))
+        let .Value(nguid) = n.nguid else { return assert false }
+        assert nguid.len() == 16 && nguid[0] == 0xa0 && nguid[15] == 0xaf
+        let .Value(eui) = n.eui64 else { return assert false }
+        assert eui.len() == 8 && eui[0] == 0xc0 && eui[7] == 0xc7
+        assert n.formats.len() == 2
+        assert n.formats[0].data_bytes() == .Some(512)
+        assert n.formats[0].performance is .Good
+        assert n.formats[1].metadata_bytes == 0x0108
+        assert n.current_format() == .Some(n.formats[1])
+        assert n.size_bytes() == .Some(c128(0x10, 0x2030_4050_6070_8000))
+    }
+}
+
+test "LBA format edge cases" {
+    let raw = fill(IDENTIFY_SIZE, 0)
+    // 255 + 1 + 255 declared formats do not fit the table of 64.
+    raw[25] = 0xff
+    raw[82] = 0xff
+    raw[26] = 0x6f
+    raw[383] = 3
+    let n = IdentifyNamespace.decode(raw)?
+    assert n.formats.len() == 64
+    assert n.formats[63].performance is .Degraded
+    assert n.format_index == 63
+    assert n.size_bytes() is .None
+    // An index past the list is preserved, and names no format.
+    raw[25] = 0
+    raw[82] = 0
+    let m = IdentifyNamespace.decode(raw)?
+    assert m.format_index == 15 && m.current_format() is .None
+    for shift in 0..=255 {
+        let f = LbaFormat { index: 0, metadata_bytes: 0, data_shift: shift.to_u8(), performance: .Best }
+        assert f.data_bytes().is_some() == (shift >= 9 && shift <= 63)
+    }
+    assert m.nguid is .NotReported
+    assert m.eui64 is .NotReported
+    assert m.format_percent_remaining is .Unsupported
+}
+
+test "SMART log fields" {
+    provide { std.sys.SystemFs } {
+        let s = SmartLog.decode(pricolici.fixture.load("fixtures/nvme/smart.hex")?.bytes)?
+        let w = s.critical_warning
+        assert w.raw == 0x5d
+        assert w.spare_below_threshold && w.reliability_degraded && w.media_read_only
+        assert w.backup_failed && w.personality_indeterminate
+        assert !w.temperature && !w.persistent_memory_unreliable
+        assert s.temperature == 308
+        assert s.available_spare == 100
+        assert s.spare_threshold == 10
+        assert s.percentage_used == 7
+        assert s.endurance_group_warnings == 0x0c
+        assert s.data_units_read == .Value(c128(0x1f1e_1d1c_1b1a_1918, 0x1716_1514_1312_1110))
+        assert s.data_units_written == .Value(c128(0x2f2e_2d2c_2b2a_2928, 0x2726_2524_2322_2120))
+        assert s.host_reads == c128(0x3f3e_3d3c_3b3a_3938, 0x3736_3534_3332_3130)
+        assert s.host_writes == c128(0x4f4e_4d4c_4b4a_4948, 0x4746_4544_4342_4140)
+        assert s.busy_minutes == c128(0x5f5e_5d5c_5b5a_5958, 0x5756_5554_5352_5150)
+        assert s.power_cycles == c128(0x6f6e_6d6c_6b6a_6968, 0x6766_6564_6362_6160)
+        assert s.power_on_hours == c128(0x7f7e_7d7c_7b7a_7978, 0x7776_7574_7372_7170)
+        assert s.unexpected_power_losses == c128(0x8f8e_8d8c_8b8a_8988, 0x8786_8584_8382_8180)
+        assert s.media_errors == c128(0x9f9e_9d9c_9b9a_9998, 0x9796_9594_9392_9190)
+        assert s.error_log_entries == c128(0xafae_adac_abaa_a9a8, 0xa7a6_a5a4_a3a2_a1a0)
+        assert s.warning_temperature_minutes == 0x0403_0201
+        assert s.critical_temperature_minutes == 0x0807_0605
+        assert s.sensors.len() == 8
+        assert s.sensors[0] == .Value(301)
+        assert s.sensors[1] is .Unsupported
+        assert s.sensors[7] == .Value(306)
+        assert s.thermal_1_transitions == 0x1413_1211
+        assert s.thermal_2_transitions == 0x2423_2221
+        assert s.lifetime_energy == .Value(0x3837_3635_3433_3231)
+        let blank = SmartLog.decode(fill(SMART_SIZE, 0))?
+        assert blank.data_units_read is .NotReported
+        assert blank.data_units_written is .NotReported
+        assert blank.lifetime_energy is .NotReported
+        assert blank.power_on_hours == c128(0, 0)
+    }
+}
+
+test "sanitize in progress, with estimates" {
+    provide { std.sys.SystemFs } {
+        let raw = pricolici.fixture.load("fixtures/nvme/sanitize-in-progress.hex")?.bytes
+        let s = SanitizeStatus.decode(raw)?
+        assert s.state is .InProgress
+        assert s.progress == .Value(0x4000)
+        assert s.phase is .UnrestrictedProcessing
+        assert s.command_dword_10 == 2
+        assert s.overwrite_seconds == .Value(0x0403_0201)
+        assert s.block_erase_seconds is .NotReported
+        assert s.crypto_erase_seconds == .Value(0)
+        assert s.overwrite_no_deallocate_seconds == .Value(0x1413_1211)
+        assert s.block_erase_no_deallocate_seconds == .Value(0x2423_2221)
+        assert s.crypto_erase_no_deallocate_seconds == .Value(0x3433_3231)
+        // Media verification counts as in progress, but has no progress figure.
+        raw[0] = 0xff
+        raw[1] = 0xff
+        raw[36] = 5
+        let v = SanitizeStatus.decode(raw)?
+        assert v.state is .InProgress && v.phase is .MediaVerification
+        assert v.progress is .NotReported && v.progress_raw == 0xffff
+    }
+}
+
+test "completed and completed with unexpected deallocation stay distinct" {
+    provide { std.sys.SystemFs } {
+        let a = SanitizeStatus.decode(pricolici.fixture.load("fixtures/nvme/sanitize-completed.hex")?.bytes)?
+        assert a.state is .Completed
+        assert a.global_data_erased && a.purged
+        assert !a.verification_canceled && !a.namespace_data_erased
+        assert a.progress is .NotReported
+        let b = SanitizeStatus.decode(pricolici.fixture.load("fixtures/nvme/sanitize-completed-unexpected-deallocation.hex")?.bytes)?
+        assert b.state is .CompletedUnexpectedDeallocation
+        assert b.overwrite_passes == 3
+        assert !b.global_data_erased
+        let f = SanitizeStatus.decode(pricolici.fixture.load("fixtures/nvme/sanitize-failed.hex")?.bytes)?
+        assert f.state is .Failed && f.verification_canceled
+        assert f.phase is .RestrictedFailure
+        assert f.failed_phase is .UnrestrictedFailure
+    }
+}
+
+test "every sanitize status value has its own case" {
+    let raw = fill(SANITIZE_SIZE, 0)
+    let want: Vec<SanitizeState> = [.NeverStarted, .Completed, .InProgress, .Failed, .CompletedUnexpectedDeallocation, .Unknown(5), .Unknown(6), .Unknown(7)]
+    for i in 0..8 {
+        raw[2] = i.to_u8()
+        assert SanitizeStatus.decode(raw)?.state == want[i]
+    }
+    raw[36] = 0x7f
+    let s = SanitizeStatus.decode(raw)?
+    assert s.phase == .Unknown(15) && s.failed_phase == .Unknown(7)
+}
+
+test "completion status fields" {
+    let raw = fill(COMPLETION_SIZE, 0)
+    // DNR, no more, CRD 2, SCT 2, SC 81h, phase 1, CID 1234h.
+    raw[12] = 0x34
+    raw[13] = 0x12
+    raw[14] = 0x03
+    raw[15] = 0xa5
+    let s = CompletionStatus.decode(raw)?
+    assert s.code_type is .MediaAndDataIntegrity
+    assert s.code == 0x81
+    assert s.retry_delay == 2
+    assert !s.more && s.do_not_retry
+    assert s.raw == 0x5281
+    assert s.name() == .Some("Unrecovered Read Error")
+    assert !s.is_success()
+    raw[14] = 0x01
+    raw[15] = 0
+    // Only the phase tag is left, which is not part of the status.
+    assert CompletionStatus.decode(raw)?.is_success()
+}
+
+test "completion status names and unknowns" {
+    assert CompletionStatus.from_status(0).name() == .Some("Successful Completion")
+    assert CompletionStatus.from_status(0x001d).name() == .Some("Sanitize In Progress")
+    assert CompletionStatus.from_status(0x010a).name() == .Some("Invalid Format")
+    assert CompletionStatus.from_status(0x0370).name() == .Some("Host Pathing Error")
+    assert CompletionStatus.from_status(0x0180).name() is .None
+    assert CompletionStatus.from_status(0x0017).name() is .None
+    assert CompletionStatus.from_status(0x0405).code_type == .Unknown(4)
+    assert CompletionStatus.from_status(0x07c0).code_type is .VendorSpecific
+    assert CompletionStatus.from_status(0x2000).more
+    assert !CompletionStatus.from_status(0x0100).is_success()
+    for w in 0..0x1_0000 {
+        let s = CompletionStatus.from_status(w.to_u16())
+        assert s.raw.to_u64() == w & 0x7fff
+        let _ = s.name()
+    }
+}
