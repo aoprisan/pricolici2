@@ -55,7 +55,7 @@ test "every length from 0 to full size decodes or fails, never traps" {
 test "IDENTIFY DEVICE fields" {
     provide { std.sys.SystemFs } {
         let d = IdentifyDevice.decode(pricolici.fixture.load("fixtures/ata/identify-device.hex")?.bytes)?
-        assert d.kind is .Ata
+        assert d.kind is .Ata && !d.incomplete
         assert d.serial.text() == .Some("SYNTH-ATA-0001")
         assert d.serial.raw.len() == 20
         assert d.firmware.text() == .Some("AF01.23")
@@ -131,9 +131,22 @@ test "sanitize bits are read one at a time" {
     }
 }
 
+test "an incomplete response is marked" {
+    let cases: Vec<(u16, u16, bool)> = [
+        (0, 0, false), (0x0004, 0, true), (0xfffb, 0, false), (0x8584, 0, true),
+        (0, 0x37c8, true), (0, 0x8c73, true), (0, 0x738c, false), (0, 0xc837, false),
+    ]
+    for c in cases {
+        let raw = fill(SECTOR_SIZE, 0)
+        set(mut raw, 0, c.0)
+        set(mut raw, 2, c.1)
+        assert IdentifyDevice.decode(raw)?.incomplete == c.2
+    }
+}
+
 test "erase times" {
     assert erase_time(0) is .NotReported
-    assert erase_time(0xffff) is .NotReported
+    assert erase_time(0xffff) == .Value(.MoreThanMinutes(65532))
     assert erase_time(0x8000) is .NotReported
     assert erase_time(1) == .Value(.Minutes(2))
     assert erase_time(0x00fe) == .Value(.Minutes(508))

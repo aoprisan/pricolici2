@@ -3,9 +3,10 @@ namespace pricolici.ata
 /// Entries in each SMART table.
 pub const SMART_SLOTS: u64 = 30
 
-/// One entry of the attribute table: 12 bytes. Current ATA standards leave these bytes to the
+/// One entry of the attribute table: 12 bytes. ACS-3, Table 130, leaves bytes 0 to 361 to the
 /// vendor. The layout below is the one that smartmontools (which cites SFF-8035i Revision 2)
-/// and openSeaChest agree on.
+/// and openSeaChest agree on. HC550 (see identify.blood), Tables 245 and 246, confirms it for
+/// that drive up to `current`, and calls the last 8 bytes vendor specific.
 @derive(Copy, Eq, Show)
 pub struct SmartAttribute {
     /// Position in the table, from 0. Unused entries are left out, so there can be gaps.
@@ -74,8 +75,8 @@ pub struct SmartThreshold {
     pub threshold: u8
 }
 
-/// SMART READ THRESHOLDS: the threshold table, bytes 2 to 361. Current ATA standards call it
-/// obsolete. Layout as in smartmontools and openSeaChest.
+/// SMART READ THRESHOLDS: the threshold table, bytes 2 to 361. ACS-3 does not define it.
+/// Layout as in smartmontools, openSeaChest and HC550, Tables 247 and 248.
 @derive(Eq, Show)
 pub struct SmartThresholds {
     /// Bytes 0 and 1.

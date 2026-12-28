@@ -7,7 +7,9 @@ Anything not verified against a primary source is listed here instead of being g
 | Needed for | Documents | State |
 |---|---|---|
 | Phase 1 | NVMe Base 2.4, NVM Command Set 1.3 | read; every offset checked against the text |
-| Phase 2 | ATA ACS | **not read**: t13.org answered automated downloads with a bot check or 403 |
+| Phase 2 | [ACS-3 working draft](https://people.freebsd.org/~imp/asiabsdcon2015/works/d2161r5-ATAATAPI_Command_Set_-_3.pdf), T13/2161-D Revision 5 (2013-10-28) | read: IDENTIFY DEVICE and IDENTIFY PACKET DEVICE, the log pages they copy, SMART READ DATA |
+| Phase 2 | [WD Ultrastar DC HC550 SATA specification](https://documents.westerndigital.com/content/dam/doc-library/en_us/assets/public/western-digital/product/data-center-drives/ultrastar-dc-hc500-series/product-manual-ultrastar-dc-hc550-sata-oem-spec.pdf), Revision 1.7 | read: IDENTIFY DEVICE words, SMART attribute and threshold tables |
+| Phase 2 | ACS-3 as published, ACS-4 and later | **not read**: t13.org needs an account |
 | Phase 3 | SPC-3, draft ISO/IEC 14776-453 (T10/08-309r0) | read: INQUIRY, VPD pages 00h, 80h and 83h, both sense formats |
 | Phase 3 | T10/07-472r0, T10/08-356r5, T10/08-344r2 | read: proposals for VPD page B1h, READ CAPACITY(16) and the SAT sense data |
 | Phase 3 | Seagate SCSI Commands Reference Manual, 100293068 Rev. L | read: a vendor document that follows SPC-6 and SBC-4 |
@@ -17,22 +19,22 @@ Anything not verified against a primary source is listed here instead of being g
 
 Specification documents are not committed to this repository.
 
-## ATA offsets are not checked against the standard
+## ATA offsets are checked against a draft
 
-Each ATA field was included only if at least two independent public implementations agree on its
-position and meaning. The revisions cited in the doc comments are those that the implementations name.
-Seagate's product manuals list the same word numbers, and also the bits of words 0, 59 and 69. They do
-not give the bit numbers of words 82 to 87, 106, 119 and 128, or words 117, 118 and 169.
-**To do:** someone with the document should check `ata/*.blood` against ACS-4 Table 55.
+All IDENTIFY DEVICE fields match ACS-3 Revision 5, a working draft. Three things rest on other sources: the
+CompactFlash signature 848Ah (implementations only), and the Host Protected Area and Device Configuration
+Overlay bits, which ACS-3 only calls obsolete (implementations and the HC550 specification).
+**To do:** compare with the published ACS-3 and with ACS-4, whose changes since the draft are not known here.
 
 ## SCSI fields still without a T10 document
 
-The SCSI offsets passed the same test, and were then found in the documents above. These rest on
+The SCSI offsets were first taken from at least two agreeing implementations, and then found in the documents above. These rest on
 Seagate's manual or on implementations alone: the ZONED field of page B1h, sense key Fh, designator types 9h
 and Ah, and sense code 00h/1Dh. The proposals may differ from the final SBC-3 and SAT-3.
 
 The SMART attribute and threshold tables are vendor specific in every current ATA standard. Their layout
-follows SFF-8035i and ATA-3 by way of smartmontools and openSeaChest.
+follows SFF-8035i and ATA-3 by way of smartmontools and openSeaChest. The HC550 specification agrees, but it
+calls the bytes after the normalized value, including `worst` and the raw value, vendor specific.
 
 ## Where the sources disagree
 
@@ -41,10 +43,13 @@ follows SFF-8035i and ATA-3 by way of smartmontools and openSeaChest.
 | NVMe command-specific status 12h | libnvme calls it "maximum namespace sanitize operations exceeded"; Base 2.4 Figure 104 gives that name to 3Ch, and calls 12h a firmware activation status | the specification |
 | ATA word 69, extended sector count | smartmontools' own word table and openSeaChest use bit 3; the size calculation in smartmontools tests bit 2; Seagate's manual says bit 3 | bit 3 |
 | ATA registers in fixed sense data | T10/08-344r2 Table 111 (2008) puts the highest LBA byte at 9 and the lowest at 11, and sg3_utils 2.10 as packaged prints them so; current sg3_utils, Linux 6.12 and smartmontools do the opposite | byte 9 is the lowest |
-| ATA erase time words 89 and 90 of FFFFh | openSeaChest treats FFFFh as an invalid word; by the bit layout it would mean "more than 65532 minutes" | not reported |
+| ATA erase time words 89 and 90 of FFFFh | openSeaChest treats FFFFh as an invalid word; ACS-3 Tables A.41 and A.43 define it as more than 65532 minutes | the specification |
 
 ## Interpretations to confirm
 
+- An ATA response counts as incomplete if word 0 bit 2 or word 2 says so. ACS-3 says that both words are
+  always valid, but not what applies if they disagree.
+- Words 59, 69, 128 and 169 of FFFFh count as not reported. ACS-3 defines no such value for them.
 - NVMe total capacity (TNVMCAP) of zero counts as a value only if the controller supports Namespace
   Management. The namespace capacity (NVMCAP) of zero always counts as not reported.
 - Linux 6.9 wrote the ATA registers of fixed sense data 5 to 8 bytes too late; Linux 6.12 does not. The
@@ -58,7 +63,7 @@ follows SFF-8035i and ATA-3 by way of smartmontools and openSeaChest.
 
 | Field | Reason |
 |---|---|
-| ATA SMART READ DATA outside the attribute table (self-test status, times, capabilities) | not asked for, and not cross-checked |
+| ATA SMART READ DATA outside the attribute table (self-test status, times, capabilities) | not asked for |
 | ATA IDENTIFY word 59 bit 11, and the meaning of the major version word 80 | not needed yet; word 59 is kept raw |
 | Vendor meaning of SMART raw values | not standard; only a small, marked table of usual names exists |
 | NVMe command-specific status codes from 80h up, and the key-value and fabrics codes | the meaning depends on the command |

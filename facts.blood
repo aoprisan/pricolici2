@@ -223,7 +223,8 @@ pub fn DriveFacts.add_nvme_sanitize(mut f: DriveFacts, s: nvme.SanitizeStatus) {
     f.last_sanitize.push(known(s.state, .NvmeSanitizeStatus))
 }
 
-/// For IDENTIFY PACKET DEVICE data, only the identity and the checksum are taken.
+/// Only the identity and the checksum are taken from IDENTIFY PACKET DEVICE data, and from an
+/// incomplete response, where a missing feature does not mean that it is unsupported.
 pub fn DriveFacts.add_ata_identify(mut f: DriveFacts, d: ata.IdentifyDevice) {
     let source: Source = .AtaIdentifyDevice
     f.model.push(known(d.model.clone(), source))
@@ -234,7 +235,7 @@ pub fn DriveFacts.add_ata_identify(mut f: DriveFacts, d: ata.IdentifyDevice) {
         .Invalid { .. } => known(false, source)
         .NotReported { .. } => Fact { value: .NotReported, source }
     })
-    if d.kind is .Atapi { return }
+    if d.kind is .Atapi || d.incomplete { return }
     let wwn: Reported<Vec<u8>> = match d.world_wide_name {
         .Value(n) => {
             let bytes: Vec<u8> = []

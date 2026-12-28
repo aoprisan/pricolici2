@@ -1,28 +1,26 @@
-/// ATA structures. The T13 documents could not be read while this was written, so the citations
-/// below come from the tables that smartmontools and the Linux kernel name as their sources:
-/// "ACS-4" is T13/BSR INCITS 529 Revision 20 (2017-10-26), Table 55; "ACS-3" is T13/2161-D
-/// Revision 5 (2013-10-28), Tables 45 and 50. Every offset here was found in at least two of
-/// smartmontools, hdparm, openSeaChest and the kernel. Two vendor documents list the same words:
-/// Seagate BarraCuda Product Manual, 100817550 Rev. M, Table 7, and Seagate Exos SATA Product
-/// Manual, 210048100 Rev. E, Table 26. See OPEN_QUESTIONS.md.
+/// ATA structures. "ACS-3" is the working draft T13/2161-D Revision 5 (2013-10-28), Table 45 and
+/// clause 7.12.7; every offset here was checked against it, except where a comment says otherwise.
+/// The bits that ACS-3 only calls obsolete are listed in the Western Digital Ultrastar DC HC550
+/// SATA specification, Revision 1.7, Tables 119 to 128 ("HC550").
+/// ACS-4 and later were not read. See OPEN_QUESTIONS.md.
 namespace pricolici.ata
 
 /// Length of IDENTIFY DEVICE data and of the SMART structures: one 512-byte block.
 pub const SECTOR_SIZE: u64 = 512
 
-/// What kind of device answered. ACS-4, Table 55, word 0.
+/// What kind of device answered. ACS-3, Table 45, word 0.
 @derive(Copy, Eq, Show)
 pub enum DeviceKind {
     /// Bit 15 is clear.
     Ata
-    /// The whole word is 848Ah.
+    /// The whole word is 848Ah. Not in ACS-3: from smartmontools and hdparm.
     CompactFlash
-    /// Bit 15 is set: this is IDENTIFY PACKET DEVICE data. Only the strings, the checksum
-    /// and the feature words mean the same as in IDENTIFY DEVICE data.
+    /// Bit 15 is set: this is IDENTIFY PACKET DEVICE data. ACS-3, Table 50,
+    /// gives it the same strings, World Wide Name and checksum. Many other words are reserved.
     Atapi
 }
 
-/// Checksum state. ACS-4, Table 55, word 255 (bytes 510 and 511).
+/// Checksum state. ACS-3, Table 45, word 255 (bytes 510 and 511).
 @derive(Copy, Eq, Show)
 pub enum Checksum {
     /// The signature A5h is present and all 512 bytes add up to zero modulo 256.
@@ -33,7 +31,7 @@ pub enum Checksum {
     NotReported { signature: u8 }
 }
 
-/// Nominal media rotation rate. ACS-4, Table 55, word 217.
+/// Nominal media rotation rate. ACS-3, Table 45, word 217.
 @derive(Copy, Eq, Show)
 pub enum RotationRate {
     /// 0000h
@@ -58,7 +56,7 @@ pub enum Feature {
     Enabled
 }
 
-/// Time for a SECURITY ERASE UNIT command. ACS-4, Table 55, words 89 and 90.
+/// Time for a SECURITY ERASE UNIT command. ACS-3, Table 45, words 89 and 90.
 @derive(Copy, Eq, Show)
 pub enum EraseTime {
     Minutes(u32)
@@ -66,7 +64,7 @@ pub enum EraseTime {
     MoreThanMinutes(u32)
 }
 
-/// Security feature set. ACS-4, Table 55, word 128.
+/// Security feature set. ACS-3, Table 45, word 128.
 @derive(Eq, Show)
 pub struct Security {
     /// The whole word.
@@ -89,7 +87,7 @@ pub struct Security {
     pub enhanced_erase_time: pricolici.Reported<EraseTime>
 }
 
-/// Sanitize Device feature set. ACS-4, Table 55, word 59.
+/// Sanitize Device feature set. ACS-3, Table 45, word 59.
 @derive(Copy, Eq, Show)
 pub struct SanitizeSupport {
     /// The whole word.
@@ -100,15 +98,19 @@ pub struct SanitizeSupport {
     pub overwrite: bool
     /// Bit 15 (BLOCK ERASE EXT).
     pub block_erase: bool
-    /// Bit 10 (SANITIZE ANTIFREEZE LOCK EXT), from ACS-3.
+    /// Bit 10 (SANITIZE ANTIFREEZE LOCK EXT).
     pub antifreeze_lock: bool
 }
 
-/// IDENTIFY DEVICE data. ACS-4, Table 55. A word is two bytes, low byte first.
+/// IDENTIFY DEVICE data. ACS-3, Table 45. A word is two bytes, low byte first.
 @derive(Eq, Show)
 pub struct IdentifyDevice {
     /// Word 0.
     pub kind: DeviceKind
+    /// Word 0 bit 2 is set, or word 2 is 37C8h or 8C73h (ACS-3, Table 46): the device has not
+    /// yet read all of this data from its media, for example because it is not spinning. Every
+    /// other field may then be missing, and "unsupported" means nothing.
+    pub incomplete: bool
     /// Words 10 to 19. As with all ATA strings, the bytes of each word are swapped back.
     pub serial: pricolici.RawText
     /// Words 23 to 26.
@@ -137,11 +139,11 @@ pub struct IdentifyDevice {
     pub sanitize: pricolici.Reported<SanitizeSupport>
     /// SMART: words 82 and 85, bit 0.
     pub smart: Feature
-    /// Host Protected Area: words 82 and 85, bit 10. Obsolete since ACS-3.
+    /// Host Protected Area: words 82 and 85, bit 10. Obsolete in ACS-3; listed in HC550.
     pub host_protected_area: Feature
-    /// Device Configuration Overlay: word 83 bit 11. Obsolete since ACS-3.
+    /// Device Configuration Overlay: word 83 bit 11. Obsolete in ACS-3; listed in HC550.
     pub device_configuration_overlay: Feature
-    /// Accessible Max Address Configuration: word 119 bit 8, from ACS-3.
+    /// Accessible Max Address Configuration: word 119 bit 8, valid if word 86 bit 15 is set.
     pub accessible_max_address: Feature
     /// Word 69 bit 4: the device encrypts all user data.
     pub encrypts_all_data: bool
@@ -179,14 +181,14 @@ priv fn block_sum(raw: [u8]) -> u8 {
     (sum & 0xff).to_u8()
 }
 
-/// ACS-4, Table 55, words 89 and 90. If bit 15 is set, bits 14:0 hold the time; otherwise
-/// bits 7:0 do. The unit is two minutes, and zero means not reported. FFFFh is taken
-/// as not reported too, as openSeaChest does.
+/// ACS-3, Table 45, words 89 and 90, and Tables A.40 to A.43. If bit 15 is set, bits 14:0 hold
+/// the time; otherwise bits 7:0 do. The unit is two minutes, zero means not specified, and the
+/// largest value means longer than the one before it.
 pub fn erase_time(w: u16) -> pricolici.Reported<EraseTime> {
     let long = bit(w, 15)
     let n = if long { (w & 0x7fff).to_u32() } else { (w & 0xff).to_u32() }
     let top: u32 = if long { 0x7fff } else { 0xff }
-    if n == 0 || w == 0xffff { return .NotReported }
+    if n == 0 { return .NotReported }
     if n == top { .Value(.MoreThanMinutes((top - 1) * 2)) } else { .Value(.Minutes(n * 2)) }
 }
 
@@ -231,6 +233,7 @@ priv fn sanitize(w: u16) -> pricolici.Reported<SanitizeSupport> {
 pub fn IdentifyDevice.decode(raw: [u8]) -> IdentifyDevice fails { pricolici.DecodeError } {
     if raw.len() < SECTOR_SIZE { fail .Short { need: SECTOR_SIZE, got: raw.len() } }
     let w0 = word(raw, 0)
+    let w2 = word(raw, 2)
     let w69 = word(raw, 69)
     let w82 = word(raw, 82)
     let w83 = word(raw, 83)
@@ -246,6 +249,7 @@ pub fn IdentifyDevice.decode(raw: [u8]) -> IdentifyDevice fails { pricolici.Deco
     let sum = block_sum(raw)
     IdentifyDevice {
         kind: if w0 == 0x848a { .CompactFlash } else if bit(w0, 15) { .Atapi } else { .Ata }
+        incomplete: bit(w0, 2) || w2 == 0x37c8 || w2 == 0x8c73
         serial: ata_string(raw, 10, 20)
         firmware: ata_string(raw, 23, 27)
         model: ata_string(raw, 27, 47)

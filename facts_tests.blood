@@ -89,6 +89,12 @@ test "not reported and unsupported stay apart" {
     let h = DriveFacts.new()
     h.add_ata_identify(ata.IdentifyDevice.decode(raw)?)
     assert h.checksum_valid[0].value == .Value(false)
+    // So does an incomplete response.
+    raw[0] = 0x04
+    let q = DriveFacts.new()
+    q.add_ata_identify(ata.IdentifyDevice.decode(raw)?)
+    assert q.model.len() == 1 && q.erase.is_empty() && q.lock.is_empty() && q.capacity_bytes.is_empty()
+    raw[0] = 0
     // A packet device only has its identity taken.
     raw[1] = 0x85
     let p = DriveFacts.new()

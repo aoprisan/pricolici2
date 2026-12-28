@@ -172,6 +172,7 @@ priv fn erase_time_cell(t: pricolici.ata.EraseTime) -> Cell {
 
 pub fn dump_ata_identify(mut d: Doc, i: pricolici.ata.IdentifyDevice) {
     d.text("kind", tag("${i.kind}"))
+    d.flag("incomplete", i.incomplete)
     d.leaf("serial", raw_text(i.serial))
     d.leaf("firmware", raw_text(i.firmware))
     d.leaf("model", raw_text(i.model))

@@ -44,8 +44,8 @@ Short or malformed input gives a `pricolici.DecodeError`. Reserved values are ke
 | `DriveFacts`, `pricolici-dump` | yes | **no** |
 
 The SCSI offsets were checked against a public draft of SPC-3, T10 proposals and a Seagate manual. The
-ATA specification could not be read, so those offsets come from public implementations that agree with each
-other, and partly from Seagate manuals.
+ATA IDENTIFY offsets were checked against a public working draft of ACS-3 (2013), not the final standard or
+ACS-4. The SMART tables are vendor specific and follow public implementations and a Western Digital manual.
 [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) has the details.
 
 ## pricolici-dump
