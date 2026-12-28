@@ -1,0 +1,51 @@
+namespace pricolici
+
+/// A second, unrelated way to get the decimal text.
+priv fn decimal_oracle(c: Counter128) -> str {
+    let hi = std.bigint.BigInt.from_u64(c.hi).shl(64)
+    "${hi.add(std.bigint.BigInt.from_u64(c.lo))}"
+}
+
+test "Counter128 reads little-endian bytes in order" {
+    let raw: [u8; 17] = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0xff]
+    let r = std.bytes.Reader.new(raw)
+    let want = Counter128 { lo: 0x0807_0605_0403_0201, hi: 0x100f_0e0d_0c0b_0a09 }
+    assert Counter128.read_le(mut r) == .Some(want)
+    assert r.pos() == 16
+}
+
+test "Counter128 refuses every short length and does not move" {
+    let raw: [u8; 16] = [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7]
+    for n in 0..16 {
+        let r = std.bytes.Reader.new(raw[0..n])
+        assert Counter128.read_le(mut r) is .None
+        assert r.pos() == 0
+    }
+}
+
+test "Counter128 converts to u64 only when it fits" {
+    assert (try Counter128 { lo: 0, hi: 0 }.to_u64_checked()) == .Ok(0)
+    assert (try Counter128 { lo: std.u64.MAX, hi: 0 }.to_u64_checked()) == .Ok(std.u64.MAX)
+    assert (try Counter128 { lo: 0, hi: 1 }.to_u64_checked()).is_err()
+    assert (try Counter128 { lo: 5, hi: std.u64.MAX }.to_u64_checked()).is_err()
+}
+
+test "Counter128 shows known decimals" {
+    assert "${Counter128 { lo: 0, hi: 0 }}" == "0"
+    assert "${Counter128 { lo: 999_999_999, hi: 0 }}" == "999999999"
+    assert "${Counter128 { lo: 1_000_000_000, hi: 0 }}" == "1000000000"
+    assert "${Counter128 { lo: 1_000_000_000_000_000_007, hi: 0 }}" == "1000000000000000007"
+    assert "${Counter128 { lo: std.u64.MAX, hi: 0 }}" == "18446744073709551615"
+    assert "${Counter128 { lo: 0, hi: 1 }}" == "18446744073709551616"
+    assert "${Counter128 { lo: std.u64.MAX, hi: std.u64.MAX }}" == "340282366920938463463374607431768211455"
+}
+
+test "Counter128 decimals match std.bigint" {
+    verify.property(seed: 128, trials: 500) { mut t =>
+        // Shifting gives small, middling and huge values equal weight.
+        let lo = t.draw<u64>() >> t.pick(64)
+        let hi = t.draw<u64>() >> t.pick(64)
+        let c = Counter128 { lo, hi: if t.bool() { hi } else { 0 } }
+        "$c" == decimal_oracle(c)
+    }
+}

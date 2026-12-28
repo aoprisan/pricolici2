@@ -1,0 +1,160 @@
+/// Reader for the text fixtures under `fixtures/`; see `fixtures/README.md`.
+/// Test code only: it is not part of the library.
+namespace pricolici.fixture
+
+pub const MAX_SIZE: u64 = 1_048_576
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Synthetic, Capture }
+
+/// What is wrong with a fixture, and the 1-based line where it was noticed.
+@derive(Eq, Show)
+pub struct BadFixture { pub line: u64, pub why: str }
+
+@derive(Eq, Show)
+pub struct Fixture {
+    pub kind: Kind
+    pub structure: str
+    pub source: str
+    pub redacted: str
+    pub bytes: Vec<u8>
+}
+
+priv fn parse_hex_u64(text: str, line: u64) -> u64 fails { BadFixture } {
+    // Cap the digits so the value always fits.
+    if text.len() == 0 || text.len() > 8 { fail BadFixture { line, why: "bad offset" } }
+    let value: u64 = 0
+    for i in 0..text.len() {
+        let digit = std.enc.hex_nibble(text.byte(i)) ?? { fail BadFixture { line, why: "bad offset" } }
+        value = value * 16 + digit.to_u64()
+    }
+    value
+}
+
+pub fn parse(text: str) -> Fixture fails { BadFixture } {
+    let lines = text.lines()
+    if lines.len() == 0 || lines[0] != "pricolici-fixture 1" {
+        fail BadFixture { line: 1, why: "first line must be 'pricolici-fixture 1'" }
+    }
+    let keys: Vec<str> = ["kind", "structure", "source", "redacted", "size"]
+    let values: Vec<str> = []
+    let bytes: Vec<u8> = []
+    let size: u64 = 0
+    let next: u64 = 0
+    let gap = false
+    for i in 1..lines.len() {
+        let line = i + 1
+        let body = lines[i].trim()
+        if body.is_empty() || body.starts_with("#") { continue }
+        let colon = body.find(":") catch {
+            NotFound {} => fail BadFixture { line, why: "expected 'name: value'" }
+        }
+        let name = body[0..colon].clone()
+        let value = body[colon + 1..body.len()].clone().trim()
+        if values.len() < keys.len() {
+            if name != keys[values.len()] {
+                fail BadFixture { line, why: "expected '${keys[values.len()]}:'" }
+            }
+            if value.is_empty() { fail BadFixture { line, why: "empty value" } }
+            if name == "size" {
+                size = std.num.parse_u64(value) catch {
+                    std.Malformed { .. } => fail BadFixture { line, why: "bad size" }
+                    std.Overflow {} => fail BadFixture { line, why: "bad size" }
+                }
+                if size > MAX_SIZE { fail BadFixture { line, why: "size is over 1 MiB" } }
+                bytes = Vec.filled(size, 0)
+            }
+            values.push(value)
+            continue
+        }
+        let at = parse_hex_u64(name, line)?
+        if at < next { fail BadFixture { line, why: "offset goes backwards" } }
+        if at > next { gap = true }
+        let row = std.enc.hex_decode_vec(value.replace(" ", "")) catch {
+            std.Malformed { .. } => fail BadFixture { line, why: "bad hex" }
+        }
+        if at + row.len() > size { fail BadFixture { line, why: "data runs past size" } }
+        for k in 0..row.len() { bytes[at + k] = row[k] }
+        next = at + row.len()
+    }
+    let last = lines.len()
+    if values.len() < keys.len() {
+        fail BadFixture { line: last, why: "missing '${keys[values.len()]}:'" }
+    }
+    let kind: Kind = match values[0] {
+        "synthetic" => .Synthetic
+        "capture" => .Capture
+        _ => fail BadFixture { line: last, why: "kind must be synthetic or capture" }
+    }
+    // Unlisted bytes read as zero in a synthetic fixture. In a capture that would
+    // pass off invented bytes as real ones, so every byte must be listed.
+    if kind is .Capture && (gap || next != size) {
+        fail BadFixture { line: last, why: "a capture must list every byte" }
+    }
+    Fixture {
+        kind
+        structure: values[1].clone()
+        source: values[2].clone()
+        redacted: values[3].clone()
+        bytes
+    }
+}
+
+/// Loads a fixture by its path from the package root, where tests must be run.
+pub fn load(path: str) -> Fixture needs { std.sys.Fs } fails { BadFixture, std.sys.IoError, std.Malformed } {
+    parse(std.sys.Fs.read_text(path)?)?
+}
+
+priv fn sample(kind: str, size: str, rows: str) -> str {
+    "pricolici-fixture 1\nkind: $kind\nstructure: demo\nsource: made up\nredacted: none\nsize: $size\n$rows"
+}
+
+priv fn why(text: str) -> str {
+    match (try parse(text)) {
+        .Ok(_) => "accepted"
+        .Err(e) => "${e.line}: ${e.why}"
+    }
+}
+
+test "loads the example from disk" {
+    provide { std.sys.SystemFs } {
+        let f = load("fixtures/format/example.hex")?
+        assert f.kind is .Synthetic
+        assert f.structure == "format example"
+        let want: Vec<u8> = [0xde, 0xad, 0, 0, 0, 0, 0xbe, 0xef]
+        assert f.bytes == want
+    }
+}
+
+test "a synthetic fixture fills gaps with zero and a capture may not" {
+    let rows = "0000: 01\n0003: 04\n"
+    let want: Vec<u8> = [1, 0, 0, 4]
+    assert parse(sample("synthetic", "4", rows))?.bytes == want
+    assert why(sample("capture", "4", rows)) == "8: a capture must list every byte"
+    assert why(sample("capture", "2", "0000: 01\n")) == "7: a capture must list every byte"
+    assert why(sample("capture", "2", "0000: 01 02\n")) == "accepted"
+}
+
+test "rejects malformed fixtures" {
+    assert why("") == "1: first line must be 'pricolici-fixture 1'"
+    assert why("pricolici-fixture 1\nsize: 4\n") == "2: expected 'kind:'"
+    assert why("pricolici-fixture 1\nkind: synthetic\n") == "2: missing 'structure:'"
+    assert why(sample("real", "0", "")) == "6: kind must be synthetic or capture"
+    assert why(sample("synthetic", "x", "")) == "6: bad size"
+    assert why(sample("synthetic", "1048577", "")) == "6: size is over 1 MiB"
+    assert why(sample("synthetic", "4", "zz: 01\n")) == "7: bad offset"
+    assert why(sample("synthetic", "4", "0: 0\n")) == "7: bad hex"
+    assert why(sample("synthetic", "4", "0: 01 02\n1: 03\n")) == "8: offset goes backwards"
+    assert why(sample("synthetic", "4", "3: 01 02\n")) == "7: data runs past size"
+    assert why(sample("synthetic", "4", "nonsense\n")) == "7: expected 'name: value'"
+}
+
+test "arbitrary text never traps the parser" {
+    verify.property(seed: 7, trials: 300) { mut t =>
+        let rows = t.utf8(80)
+        let bare = t.utf8(80)
+        let _ = try parse(bare)
+        let _ = try parse(sample("synthetic", "16", rows))
+        true
+    }
+}

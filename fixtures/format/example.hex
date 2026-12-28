@@ -1,0 +1,10 @@
+pricolici-fixture 1
+kind: synthetic
+structure: format example
+source: written by hand to show the file format; it is not a device structure
+redacted: none
+size: 8
+
+# Bytes 2 to 5 are not listed, so they read as zero.
+0000: de ad
+0006: be ef

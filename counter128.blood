@@ -1,0 +1,60 @@
+namespace pricolici
+
+/// An unsigned 128-bit counter, `hi * 2^64 + lo`. Blood has no `u128`.
+///
+/// It has no ordering on purpose: a derived one would compare `lo` first.
+@derive(Copy, Eq)
+pub struct Counter128 {
+    pub lo: u64
+    pub hi: u64
+}
+
+const BILLION: u64 = 1_000_000_000
+
+/// Reads 16 little-endian bytes. `.None` leaves `r` where it was.
+pub fn Counter128.read_le(mut r: std.bytes.Reader) -> Option<Counter128> {
+    if r.remaining() < 16 { return .None }
+    let lo = r.u64_le() ?? { return .None }
+    let hi = r.u64_le() ?? { return .None }
+    .Some(Counter128 { lo, hi })
+}
+
+/// The count as a `u64`, or `std.Overflow` when it does not fit. It never truncates.
+pub fn Counter128.to_u64_checked(c: Counter128) -> u64 fails { std.Overflow } {
+    if c.hi != 0 { fail std.Overflow {} }
+    c.lo
+}
+
+/// Divides by one billion, one 32-bit limb at a time, and returns the remainder too.
+/// The remainder stays below 2^30, so `rem << 32 | limb` cannot overflow.
+priv fn div_rem_billion(c: Counter128) -> (Counter128, u64) {
+    let a = c.hi >> 32
+    let b = ((a % BILLION) << 32) | (c.hi & 0xffff_ffff)
+    let d = ((b % BILLION) << 32) | (c.lo >> 32)
+    let e = ((d % BILLION) << 32) | (c.lo & 0xffff_ffff)
+    let hi = ((a / BILLION) << 32) | (b / BILLION)
+    let lo = ((d / BILLION) << 32) | (e / BILLION)
+    (Counter128 { lo, hi }, e % BILLION)
+}
+
+/// Shows the count in decimal, with no separators or leading zeros.
+impl std.Show for Counter128 {
+    fn show(x: Counter128, mut s: str) {
+        // 2^128 has 39 digits, so five groups of nine always suffice.
+        let groups: [u64; 5] = [0, 0, 0, 0, 0]
+        let rest = x
+        let used: u64 = 0
+        for i in 0..5 {
+            let step = div_rem_billion(rest)
+            rest = step.0
+            groups[i] = step.1
+            if step.1 != 0 { used = i }
+        }
+        std.text.push_u64(mut s, groups[used])
+        for i in 0..used {
+            let digits = "${groups[used - 1 - i]}"
+            for _ in digits.len()..9 { s.push("0") }
+            s.push(digits)
+        }
+    }
+}

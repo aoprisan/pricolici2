@@ -1,0 +1,18 @@
+/// Pure decoders for storage-protocol structures. Raw bytes in, typed values out.
+/// Nothing here performs I/O; the caller supplies every byte.
+namespace pricolici
+
+/// Why a buffer could not be decoded. Offsets and lengths are in bytes.
+///
+/// This covers only input whose shape makes decoding impossible. A reserved or
+/// unknown field value is not an error: it decodes to that field's `.Unknown(raw)`.
+@derive(Copy, Eq, Show)
+pub enum DecodeError {
+    /// The buffer holds `got` bytes, but the structure needs at least `need`.
+    Short { need: u64, got: u64 }
+    /// The value at `at` must be `want` for this to be the requested structure,
+    /// for example a page code. It was `got`.
+    Mismatch { at: u64, want: u64, got: u64 }
+    /// The length field at `at` says `declared`, which its structure does not allow.
+    BadLength { at: u64, declared: u64 }
+}
