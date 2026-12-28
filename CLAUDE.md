@@ -6,7 +6,7 @@ values out. It is the base for later drive diagnostics and erasure verification 
 ## Hard rules
 
 - The library does no I/O: no device access, ioctl, FFI, `std.Unsafe` or host capabilities. The only
-  exception is the separate `pricolici-dump` program (Phase 5), which reads saved files.
+  exception is the separate `pricolici-dump` program, which reads saved files and refuses devices.
 - Decode and inspect only. Never write encoders for destructive commands (NVMe Format/Sanitize, ATA
   Security Erase/Sanitize, SCSI SANITIZE/FORMAT UNIT, TCG revert), not even as examples.
 - Never open anything under `/dev`. If a real capture is needed, give the maintainer the command to run.
@@ -17,8 +17,7 @@ values out. It is the base for later drive diagnostics and erasure verification 
 
 ## Toolchain
 
-- Blood 0.0.25, pinned in `package.blood`. When `workspace.blood` is added in Phase 5 the pin must move
-  there; 0.0.25 refuses `toolchain` in a member package.
+- Blood 0.0.25, pinned in `workspace.blood`. 0.0.25 refuses `toolchain` in a member package.
 - The language is pre-alpha: do not trust memory for syntax or `std` names. Read `share/skill/SKILL.md`
   in the installed toolchain, then `blood guide language`, `bytes`, `testing` and `packages`.
 - Look a signature up before calling it: `blood map --sig 'std.bytes.Reader*'`.
@@ -56,5 +55,5 @@ values out. It is the base for later drive diagnostics and erasure verification 
 
 ## Phases
 
-Stop after each phase for review: 0 scaffold, 1 NVMe, 2 ATA, 3 SCSI/SAT, 4 `DriveFacts`,
-5 `pricolici-dump`. The proposed layout and API are in `docs/DESIGN.md`.
+All are done: 0 scaffold, 1 NVMe, 2 ATA, 3 SCSI/SAT, 4 `DriveFacts`, 5 `pricolici-dump`. The layout and
+API are in `docs/DESIGN.md`. Next: real captures, and the checks listed in `OPEN_QUESTIONS.md`.

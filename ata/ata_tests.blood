@@ -229,3 +229,26 @@ test "attribute names are a small table and nothing more" {
     assert heuristic_attribute_name(0) is .None
     assert heuristic_attribute_name(231) is .None
 }
+
+test "words 69, 119 and 169 are read one bit at a time" {
+    for n in 0..16 {
+        let one = (1u64 << n).to_u16()
+        let raw = fill(SECTOR_SIZE, 0)
+        set(mut raw, 69, one)
+        set(mut raw, 169, one)
+        set(mut raw, 83, 0x4000)
+        set(mut raw, 86, 0x8000)
+        set(mut raw, 87, 0x4000)
+        set(mut raw, 119, 0x4000 | (one & 0x3fff))
+        let d = IdentifyDevice.decode(raw)?
+        assert d.encrypts_all_data == (n == 4)
+        assert (d.sectors_extended is .Value(_)) == (n == 3)
+        assert d.trim == (n == 0)
+        assert (d.accessible_max_address is .Supported) == (n == 8)
+    }
+    // FFFFh is an unset word, not a word with every feature.
+    let raw = fill(SECTOR_SIZE, 0xff)
+    let d = IdentifyDevice.decode(raw)?
+    assert !d.trim && !d.encrypts_all_data
+    assert d.sectors_extended is .NotReported && d.sanitize is .NotReported
+}

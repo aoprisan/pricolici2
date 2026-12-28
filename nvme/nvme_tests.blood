@@ -324,3 +324,38 @@ test "completion status names and unknowns" {
         let _ = s.name()
     }
 }
+
+test "Identify Namespace flags are read one bit at a time" {
+    for n in 0..8 {
+        let one = (1u64 << n).to_u8()
+        let raw = fill(IDENTIFY_SIZE, 0)
+        raw[24] = one
+        assert IdentifyNamespace.decode(raw)?.thin_provisioning == (n == 0)
+        raw[24] = 0
+        // 17 formats, so that the high index bits count.
+        raw[25] = 16
+        raw[26] = one
+        let f = IdentifyNamespace.decode(raw)?
+        assert f.metadata_extended == (n == 4)
+        assert f.format_index == [1u8, 2, 4, 8, 0, 16, 32, 0][n]
+        raw[25] = 15
+        assert IdentifyNamespace.decode(raw)?.format_index == [1u8, 2, 4, 8, 0, 0, 0, 0][n]
+        raw[32] = one
+        assert (IdentifyNamespace.decode(raw)?.format_percent_remaining is .Value(_)) == (n == 7)
+    }
+}
+
+test "critical warnings are read one bit at a time" {
+    for n in 0..8 {
+        let raw = fill(SMART_SIZE, 0)
+        raw[0] = (1u64 << n).to_u8()
+        let w = SmartLog.decode(raw)?.critical_warning
+        assert w.spare_below_threshold == (n == 0)
+        assert w.temperature == (n == 1)
+        assert w.reliability_degraded == (n == 2)
+        assert w.media_read_only == (n == 3)
+        assert w.backup_failed == (n == 4)
+        assert w.persistent_memory_unreliable == (n == 5)
+        assert w.personality_indeterminate == (n == 6)
+    }
+}

@@ -214,3 +214,64 @@ test "descriptor sense data with an ATA Status Return" {
         assert odd.descriptors[0].data == [0xee] && odd.ata is .None
     }
 }
+
+test "SCSI flags are read one bit at a time" {
+    for n in 0..8 {
+        let one = (1u64 << n).to_u8()
+        let raw: Vec<u8> = Vec.filled(CAPACITY_SIZE, 0)
+        raw[12] = one
+        let p = Capacity16.decode(raw)?
+        assert p.protection_enabled == (n == 0)
+        assert p.protection_field.to_u64() == (one.to_u64() >> 1) & 7
+        raw[12] = 0
+        raw[13] = one
+        assert Capacity16.decode(raw)?.physical_exponent == one & 0x0f
+        raw[13] = 0
+        raw[14] = one
+        let c = Capacity16.decode(raw)?
+        assert c.unmap_managed == (n == 7)
+        assert c.unmapped_reads_zero == (n == 6)
+        let std_inquiry: Vec<u8> = Vec.filled(INQUIRY_SIZE, 0)
+        std_inquiry[1] = one
+        std_inquiry[3] = one
+        std_inquiry[4] = 31
+        std_inquiry[5] = one
+        std_inquiry[6] = one
+        let i = Inquiry.decode(std_inquiry)?
+        assert i.removable == (n == 7)
+        assert i.response_format == one & 0x0f
+        assert i.protect == (n == 0)
+        assert i.enclosure_services == (n == 6)
+        let fixed: Vec<u8> = Vec.filled(18, 0)
+        fixed[0] = 0x70
+        fixed[7] = 10
+        fixed[15] = one
+        assert (Sense.decode(fixed)?.key_specific is .Value(_)) == (n == 7)
+        // The same three flags in the ATA form of fixed sense data.
+        fixed[8] = one
+        fixed[13] = 0x1d
+        let .Some(a) = Sense.decode(fixed)?.ata else { return assert false }
+        assert a.extend == (n == 7)
+        assert a.high_bytes_lost == (n == 5 || n == 6)
+        // Descriptor format: information, then sense key specific.
+        let parts: Vec<u8> = Vec.filled(28, 0)
+        parts[0] = 0x72
+        parts[7] = 20
+        parts[9] = 10
+        parts[10] = one
+        parts[20] = 2
+        parts[21] = 6
+        parts[24] = one
+        let s = Sense.decode(parts)?
+        assert (s.information is .Value(_)) == (n == 7)
+        assert (s.key_specific is .Value(_)) == (n == 7)
+        let ata: Vec<u8> = Vec.filled(22, 0)
+        ata[0] = 0x72
+        ata[7] = 14
+        ata[8] = 9
+        ata[9] = 12
+        ata[10] = one
+        let .Some(r) = Sense.decode(ata)?.ata else { return assert false }
+        assert r.extend == (n == 0)
+    }
+}
