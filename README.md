@@ -19,9 +19,10 @@ repository needs exactly version 0.0.25.
 | Namespace | Structures |
 |---|---|
 | `pricolici.nvme` | Identify Controller, Identify Namespace, SMART / Health log, Sanitize Status log, completion status |
-| `pricolici.ata` | IDENTIFY DEVICE, SMART attributes and thresholds |
+| `pricolici.ata` | IDENTIFY DEVICE, SMART attributes, thresholds, self-test status and capabilities |
 | `pricolici.scsi` | standard INQUIRY, VPD pages 00h, 80h, 83h and B1h, READ CAPACITY(16), fixed and descriptor sense data with the ATA registers |
-| `pricolici` | `DriveFacts`: what all of these say about one drive, each value with its source |
+| `pricolici` | `DriveFacts`: what all of these say about one drive, each value with its source; where these claims contradict each other; what changed between two looks |
+| `pricolici` | `leftover_limit`, `sample_size`: how much leftover data a random sample of blocks can miss |
 
 ```blood
 let id = pricolici.ata.IdentifyDevice.decode(raw)?
@@ -36,12 +37,16 @@ Short or malformed input gives a `pricolici.DecodeError`. Reserved values are ke
 
 ## What has been tested
 
-| Part | Synthetic data | Real hardware |
-|---|---|---|
-| NVMe decoders | yes; offsets checked against the specification text and libnvme | **no** |
-| ATA decoders | yes; IDENTIFY compared by hand with `hdparm --Istdin` | **no** |
-| SCSI/SAT decoders | yes; all but READ CAPACITY compared by hand with sg3_utils | **no** |
-| `DriveFacts`, `pricolici-dump` | yes | **no** |
+| Part | Synthetic data | Drives emulated by QEMU | Real hardware |
+|---|---|---|---|
+| NVMe decoders | yes; offsets checked against the specification text and libnvme | yes; Identify and SMART compared with nvme-cli | **no** |
+| ATA decoders | yes; IDENTIFY compared by hand with `hdparm --Istdin` | yes; compared with smartctl and hdparm | **no** |
+| SCSI/SAT decoders | yes; all but READ CAPACITY compared by hand with sg3_utils | yes; compared with sg3_utils | **no** |
+| `DriveFacts`, conflicts and differences | yes | partly | **no** |
+| `pricolici-dump` | yes; the tables of `--explain` are compared with the decoders bit by bit | yes | **no** |
+
+[`tools/emulated`](tools/emulated/README.md) makes that comparison: more than 400 values from nine emulated drives.
+Emulated drives have no Security or Sanitize feature, so those parts are tested on synthetic data only.
 
 The SCSI offsets were checked against a public draft of SPC-3, T10 proposals and a Seagate manual. The
 ATA IDENTIFY offsets were checked against a public working draft of ACS-3 (2013), not the final standard or
@@ -55,6 +60,40 @@ blood build pricolici_dump.main -o pricolici-dump.out
 ./pricolici-dump.out ata-identify identify.bin
 ./pricolici-dump.out --json facts nvme-id-ctrl=ctrl.bin nvme-id-ns=ns.bin nvme-smart=smart.bin
 ```
+
+`facts` also lists contradictions, such as a serial number that differs between the drive and its USB adapter.
+`--explain` shows where each value comes from:
+
+```text
+$ ./pricolici-dump.out --explain ata-identify identify.bin
+security.erase_time: 582 min
+    time for a normal erase, units of 2 minutes; word 89 = 8123h
+```
+
+`compare` lists what changed between two sets of files:
+
+```sh
+./pricolici-dump.out compare ata-identify=before.bin -- ata-identify=after.bin
+```
+
+`sample` answers this: of so many blocks, some were read at random and held no leftover data, so how many could
+still hold some? Here, for a 1 TB drive with 10,000 blocks read:
+
+```text
+$ ./pricolici-dump.out sample 1953525168 10000
+structure: sample
+blocks: 1953525168
+read_at_random: 10000
+one_in: 20
+fewer_than_blocks: 585137
+assumes: every block was equally likely to be read, and the drive returned what is on its media
+leaves_out: spare area, retired blocks and other places without an address
+```
+
+`one_in: 20` is 95 % confidence. An SSD stores data in more places than it has addresses for; this
+says nothing about those.
+
+None of these says whether data was erased.
 
 It prints text, or one line of JSON. `--help` lists the types. In JSON:
 

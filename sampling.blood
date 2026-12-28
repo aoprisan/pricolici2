@@ -1,0 +1,60 @@
+/// How much a random sample can miss.
+///
+/// The setting: `total` blocks can be addressed, `sampled` different ones of them were chosen at random, each
+/// equally likely, and none held leftover data. If `d` blocks do hold some, the sample misses all of them with
+/// probability P(d) = C(total - d, sampled) / C(total, sampled), the hypergeometric distribution.
+///
+/// What this does not cover:
+/// - Blocks without an address: spare area, retired blocks and older copies inside an SSD. They can be a
+///   sizeable part of it, and no number of reads through the normal interface reaches them.
+/// - Samples that are not random, such as the first blocks or every thousandth.
+/// - A drive that returns something other than what is on its media, such as zeros for a block
+///   that was only deallocated.
+///
+/// So a small number here is not evidence that a drive was erased.
+namespace pricolici
+
+/// Rounds a calculated number of blocks up, with some room for rounding errors.
+priv fn whole_up(x: f64) -> u64 {
+    let y = std.f64.ceil(x * 1.000000001)
+    // 2 to the power of 63: far more than any drive has, and safe to convert.
+    if y < 9223372036854775808.0 { y.to_u64() } else { 9223372036854775808 }
+}
+
+/// The smallest of the bounds below that is at least 1.
+priv fn least(a: u64, b: u64, c: u64) -> u64 {
+    let m = if a < b { a } else { b }
+    let n = if m < c { m } else { c }
+    if n == 0 { 1 } else { n }
+}
+
+/// If this many blocks or more held leftover data, a sample that found none would have had a chance of at most
+/// 1 in `one_in`. With `one_in` 20, it is the usual statement "with 95 % confidence, fewer than this many".
+/// 1 means that every block was read.
+///
+/// The number is safe but not always the smallest: P(d) is replaced by two larger, simpler expressions,
+/// (1 - d / total) ^ sampled and (1 - sampled / total) ^ d. `.None` if nothing was sampled, if more
+/// was sampled than there is, or if `one_in` is less than 2.
+pub fn leftover_limit(total: u64, sampled: u64, one_in: u64) -> Option<u64> {
+    if sampled == 0 || sampled > total || one_in < 2 { return .None }
+    // Of total - sampled + 1 blocks, the sample must contain at least one.
+    let certain = total - sampled
+    if certain == 0 { return .Some(1) }
+    certain += 1
+    let log = std.f64.ln(one_in.to_f64())
+    let all = total.to_f64()
+    let read = sampled.to_f64()
+    let by_blocks = whole_up(-all * std.f64.expm1(-log / read))
+    let share = std.f64.log1p(-read / all)
+    // Zero if `sampled` is almost `total` or tiny next to it, beyond what an f64 can hold.
+    let by_share = if share < 0.0 { whole_up(log / -share) } else { certain }
+    .Some(least(by_blocks, by_share, certain))
+}
+
+/// How many random blocks to read so that `leftover` blocks of leftover data are missed with a
+/// chance of at most 1 in `one_in`. Rounded and simplified as in `leftover_limit`. `.None` if `leftover`
+/// is zero or more than `total`, or if `one_in` is less than 2.
+pub fn sample_size(total: u64, leftover: u64, one_in: u64) -> Option<u64> {
+    // P(d) stays the same if the two numbers change places.
+    leftover_limit(total, leftover, one_in)
+}

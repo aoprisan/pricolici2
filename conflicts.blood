@@ -1,0 +1,245 @@
+namespace pricolici
+
+/// What is contradictory. Each rule compares two claims that one drive makes about itself.
+///
+/// A conflict is not a verdict. Many have a harmless cause, such as a USB bridge that puts its own
+/// name in front of the drive, or a clipped capacity. And the absence of conflicts shows
+/// nothing: a drive can be wrong and consistent.
+@derive(Copy, Eq, Show)
+pub enum Rule {
+    /// Two structures give different model names. A SCSI product name has only 16 bytes, so
+    /// it may be the start of the ATA model.
+    ModelDiffers
+    /// Two structures give different serial numbers.
+    SerialDiffers
+    /// Two structures give different firmware revisions. The SCSI revision has only four bytes,
+    /// for which a SAT layer takes the last or the first four of the ATA firmware revision.
+    FirmwareDiffers
+    /// No identifier of one kind in one structure equals one of the same kind in the other.
+    IdentifierDiffers
+    /// Two structures give different capacities.
+    CapacityDiffers
+    /// Two structures give different logical block sizes.
+    BlockSizeDiffers
+    /// Two structures disagree about rotation.
+    MediaDiffers
+    /// ATA: the bytes of a structure do not add up to its own checksum. ACS-3, 7.12.7.91 (IDENTIFY);
+    /// Table 130 (SMART).
+    ChecksumWrong
+    /// ATA: words 60 and 61 are not the smaller of words 100 to 103 and 0FFFFFFFh. ACS-3, 7.12.7.22.
+    SectorCountsDiffer
+    /// ATA: words 82 and 85, bit 1, are not copies of word 128, bits 0 and 1. ACS-3, 7.12.7.40 and 41.
+    SecurityBitsDiffer
+    /// ATA: locked, but security is not enabled or is frozen. ACS-3, Table 10, has no such state.
+    ImpossibleLockState
+    /// NVMe: the spare capacity warning does not fit the spare capacity and its threshold.
+    /// Base 2.4, Figure 213, bytes 00, 03 and 04.
+    SpareWarningDiffers
+    /// NVMe: the last sanitize used a method that the controller says it lacks.
+    /// Base 2.4, Figure 312 (SCDW10) and Figure 338 (SANICAP).
+    SanitizeMethodUnsupported
+    /// NVMe: no sanitize is running, but its progress field is not FFFFh. Base 2.4, Figure 312 (SPROG).
+    ProgressWithoutSanitize
+    /// NVMe: the "purged" bit is set, but the last sanitize is not reported as completed.
+    /// Base 2.4, Figure 312 (PRGD).
+    PurgedWithoutSuccess
+    /// NVMe: a namespace holds more than the whole drive. NVM CS 1.3, Figure 123 (NCAP); Base 2.4,
+    /// Figure 338 (TNVMCAP).
+    NamespaceLargerThanDrive
+}
+
+/// One side of a conflict: the value as text, and where it was read.
+@derive(Eq, Show)
+pub struct Claim { pub source: Source, pub says: str }
+
+@derive(Eq, Show)
+pub struct Conflict { pub rule: Rule, pub left: Claim, pub right: Claim }
+
+priv fn conflict(rule: Rule, from: Source, says: str, against: Source, other: str) -> Conflict {
+    Conflict { rule, left: Claim { source: from, says: says.clone() }, right: Claim { source: against, says: other.clone() } }
+}
+
+/// The text, or its bytes in hexadecimal if it is not printable.
+priv fn say_text(t: RawText) -> str {
+    match t.text() {
+        .Some(s) => s
+        .None => "hex:${std.enc.hex_str(t.raw)}"
+    }
+}
+
+priv fn say_media(m: Media) -> str {
+    match m {
+        .NonRotating => "not rotating"
+        .Rotating { rpm } => "$rpm rpm"
+        .Unknown(n) => "reserved value $n"
+    }
+}
+
+priv fn say_method(m: EraseMethod) -> str {
+    match m {
+        .NvmeSanitizeCryptoErase => "sanitize crypto erase"
+        .NvmeSanitizeBlockErase => "sanitize block erase"
+        .NvmeSanitizeOverwrite => "sanitize overwrite"
+        .NvmeFormat => "format"
+        .NvmeFormatCryptoErase => "format crypto erase"
+        .AtaSanitizeCryptoScramble => "sanitize crypto scramble"
+        .AtaSanitizeBlockErase => "sanitize block erase"
+        .AtaSanitizeOverwrite => "sanitize overwrite"
+        .AtaSecurityErase => "security erase"
+        .AtaEnhancedSecurityErase => "enhanced security erase"
+    }
+}
+
+priv fn on_off(yes: bool) -> str { if yes { "yes" } else { "no" } }
+
+/// Whether one text begins with the other.
+priv fn same_start(a: str, b: str) -> bool { a.starts_with(b) || b.starts_with(a) }
+
+priv fn same_firmware(a: str, b: str) -> bool { same_start(a, b) || a.ends_with(b) || b.ends_with(a) }
+
+/// Compares every pair of values that come from different sources. Facts of the same source are left alone:
+/// they come from different namespaces or units.
+priv fn pairs<T>(mut out: Vec<Conflict>, rule: Rule, list: Vec<Fact<T>>, show: fn(T) -> str, same: fn(str, str) -> bool) {
+    for i in 0..list.len() {
+        let .Value(a) = list[i].value else { continue }
+        let left = show(a)
+        // A blank text says nothing.
+        if left.is_empty() { continue }
+        for j in i + 1..list.len() {
+            if list[j].source == list[i].source { continue }
+            let .Value(b) = list[j].value else { continue }
+            let right = show(b)
+            if right.is_empty() || same(left, right) { continue }
+            out.push(conflict(rule, list[i].source, left, list[j].source, right))
+        }
+    }
+}
+
+priv fn identifiers_of(list: Vec<Fact<Identifier>>, source: Source, kind: IdentifierKind) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in list {
+        if f.source != source { continue }
+        if f.value is .Value(id) && id.kind == kind { out.push(std.enc.hex_str(id.bytes)) }
+    }
+    out
+}
+
+priv fn identifier_conflicts(mut out: Vec<Conflict>, list: Vec<Fact<Identifier>>) {
+    let sources: Vec<Source> = []
+    for f in list {
+        if !sources.contains(f.source) { sources.push(f.source) }
+    }
+    for i in 0..sources.len() {
+        for j in i + 1..sources.len() {
+            for kind in [IdentifierKind.Nguid, IdentifierKind.Eui64, IdentifierKind.Naa] {
+                let a = identifiers_of(list, sources[i], kind)
+                let b = identifiers_of(list, sources[j], kind)
+                if a.is_empty() || b.is_empty() { continue }
+                let shared = false
+                for x in a { if b.contains(x) { shared = true } }
+                if !shared {
+                    out.push(conflict(.IdentifierDiffers, sources[i], std.text.join(a, " "), sources[j], std.text.join(b, " ")))
+                }
+            }
+        }
+    }
+}
+
+priv fn larger(a: Counter128, b: Counter128) -> bool { a.hi > b.hi || a.hi == b.hi && a.lo > b.lo }
+
+/// Everything in which the structures given so far contradict each other or themselves.
+/// Values that a structure does not report are never part of a conflict.
+pub fn DriveFacts.conflicts(f: DriveFacts) -> Vec<Conflict> {
+    let out = f.within.clone()
+    pairs(mut out, .ModelDiffers, f.model, { t => say_text(t) }, { a, b => same_start(a, b) })
+    pairs(mut out, .SerialDiffers, f.serial, { t => say_text(t) }, { a, b => a == b })
+    pairs(mut out, .FirmwareDiffers, f.firmware, { t => say_text(t) }, { a, b => same_firmware(a, b) })
+    identifier_conflicts(mut out, f.identifiers)
+    pairs(mut out, .CapacityDiffers, f.capacity_bytes, { n => "$n bytes" }, { a, b => a == b })
+    pairs(mut out, .BlockSizeDiffers, f.logical_block_bytes, { n => "$n bytes" }, { a, b => a == b })
+    pairs(mut out, .MediaDiffers, f.media, { m => say_media(m) }, { a, b => a == b })
+    for c in f.checksum_valid {
+        if c.value is .Value(good) && !good {
+            out.push(conflict(.ChecksumWrong, c.source, "a checksum is present", c.source, "the bytes do not match it"))
+        }
+    }
+    for m in f.last_sanitize_method {
+        let .Value(method) = m.value else { continue }
+        for e in f.erase {
+            if e.method == method && e.support is .Unsupported {
+                out.push(conflict(.SanitizeMethodUnsupported, m.source, "last used: ${say_method(method)}", e.source, "${say_method(method)} is not supported"))
+            }
+        }
+    }
+    for n in f.namespace_capacity_bytes {
+        let .Value(part) = n.value else { continue }
+        for t in f.total_nvm_bytes {
+            if t.value is .Value(whole) && larger(part, whole) {
+                out.push(conflict(.NamespaceLargerThanDrive, n.source, "namespace of $part bytes", t.source, "drive of $whole bytes"))
+            }
+        }
+    }
+    out
+}
+
+priv fn ata_identify_conflicts(d: ata.IdentifyDevice) -> Vec<Conflict> {
+    let source: Source = .AtaIdentifyDevice
+    let out: Vec<Conflict> = []
+    if d.sectors_28 is .Value(small) && d.sectors_48 is .Value(large) {
+        let want = if large > 0x0fff_ffff { 0x0fff_ffff } else { large }
+        // Zero in the 48-bit words means that the drive does not fill them in.
+        if large != 0 && small.to_u64() != want {
+            out.push(conflict(.SectorCountsDiffer, source, "$small sectors for 28-bit commands", source, "$large sectors for 48-bit commands"))
+        }
+    }
+    if d.security is .Value(s) {
+        if s.locked && (!s.enabled || s.frozen) {
+            out.push(conflict(.ImpossibleLockState, source, "locked: yes", source, "enabled: ${on_off(s.enabled)}, frozen: ${on_off(s.frozen)}"))
+        }
+        let copy: Option<str> = match d.security_feature {
+            .Unsupported => .Some("not supported")
+            .Disabled => if s.enabled { .Some("supported, not enabled") } else { .None }
+            .Enabled => if s.enabled { .None } else { .Some("supported and enabled") }
+            _ => .None
+        }
+        if copy is .Some(other) {
+            out.push(conflict(.SecurityBitsDiffer, source, "word 128: supported, enabled: ${on_off(s.enabled)}", source, "words 82 and 85: $other"))
+        }
+    }
+    if d.security is .Unsupported && (d.security_feature is .Supported || d.security_feature is .Enabled || d.security_feature is .Disabled) {
+        out.push(conflict(.SecurityBitsDiffer, source, "word 128: not supported", source, "words 82 and 85: supported"))
+    }
+    out
+}
+
+priv fn nvme_smart_conflicts(s: nvme.SmartLog) -> Vec<Conflict> {
+    let source: Source = .NvmeSmartLog
+    let out: Vec<Conflict> = []
+    let below = s.available_spare < s.spare_threshold
+    if below != s.critical_warning.spare_below_threshold {
+        out.push(conflict(.SpareWarningDiffers, source, "spare below threshold: ${on_off(!below)}", source, "spare ${s.available_spare}%, threshold ${s.spare_threshold}%"))
+    }
+    out
+}
+
+priv fn nvme_sanitize_conflicts(s: nvme.SanitizeStatus) -> Vec<Conflict> {
+    let source: Source = .NvmeSanitizeStatus
+    let out: Vec<Conflict> = []
+    let state: str = match s.state {
+        .NeverStarted => "no sanitize was started"
+        .Completed => "sanitize completed"
+        .InProgress => "sanitize in progress"
+        .Failed => "sanitize failed"
+        .CompletedUnexpectedDeallocation => "sanitize completed, with a deallocation"
+        // A reserved state has no rules to break.
+        .Unknown(_) => return out
+    }
+    if !(s.state is .InProgress) && s.progress_raw != 0xffff {
+        out.push(conflict(.ProgressWithoutSanitize, source, state, source, "progress ${s.progress_raw} of 65536"))
+    }
+    // The specification allows the bit with state 001b only.
+    if s.purged && !(s.state is .Completed) {
+        out.push(conflict(.PurgedWithoutSuccess, source, state, source, "purged: yes"))
+    }
+    out
+}

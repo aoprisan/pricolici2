@@ -1,0 +1,72 @@
+namespace pricolici
+
+/// P(d) itself, factor by factor.
+priv fn miss(total: u64, sampled: u64, d: u64) -> f64 {
+    if sampled + d > total { return 0.0 }
+    let p = 1.0
+    for i in 0..sampled { p = p * (total - d - i).to_f64() / (total - i).to_f64() }
+    p
+}
+
+test "the leftover limit is safe and close, compared with the exact distribution" {
+    for total in 1..41 {
+        for sampled in 1..total + 1 {
+            for one_in in [2u64, 20, 1000] {
+                let bound = leftover_limit(total, sampled, one_in) ?? { return assert false }
+                let wanted = 1.0 / one_in.to_f64() * 1.000000001
+                assert bound >= 1 && miss(total, sampled, bound) <= wanted
+                let exact: u64 = 1
+                while miss(total, sampled, exact) > wanted { exact += 1 }
+                assert bound >= exact && bound <= exact + 6
+            }
+        }
+    }
+}
+
+test "limits for real sizes" {
+    // The exact limits, added up term by term with 50 digits outside this library:
+    for (total, sampled, one_in, exact) in [(1953525168u64, 10000u64, 20u64, 585135u64), (1953525168, 1000000, 20, 5851), (1000000, 300000, 1000, 20), (15628053168, 3000, 100, 23971543)] {
+        let bound = leftover_limit(total, sampled, one_in) ?? { return assert false }
+        assert bound >= exact && bound <= exact + exact / 1000 + 1
+    }
+    // Everything was read.
+    assert leftover_limit(1000, 1000, 20) == .Some(1)
+    assert leftover_limit(1, 1, 2) == .Some(1)
+    // One block says very little.
+    assert leftover_limit(1000, 1, 20) == .Some(951)
+    // The largest numbers.
+    assert leftover_limit(std.u64.MAX, 1, std.u64.MAX) is .Some(_)
+    assert leftover_limit(std.u64.MAX, std.u64.MAX, 2) == .Some(1)
+    assert leftover_limit(std.u64.MAX, std.u64.MAX - 1, 2) is .Some(_)
+}
+
+test "a sample size leads back to its limit" {
+    for total in [1000u64, 1000000, 1953525168] {
+        for leftover in [1u64, 7, 500, 999] {
+            let n = sample_size(total, leftover, 20) ?? { return assert false }
+            let back = leftover_limit(total, n, 20) ?? { return assert false }
+            assert back <= leftover + 1
+        }
+    }
+}
+
+test "no limit without a valid sample" {
+    assert leftover_limit(100, 0, 20) is .None
+    assert leftover_limit(100, 101, 20) is .None
+    assert leftover_limit(0, 0, 20) is .None
+    assert leftover_limit(100, 10, 1) is .None
+    assert leftover_limit(100, 10, 0) is .None
+    assert sample_size(100, 0, 20) is .None && sample_size(100, 101, 20) is .None
+}
+
+test "limits accept any numbers" {
+    verify.property(seed: 71, trials: 2000) { mut t =>
+        let total = t.draw<u64>() >> t.pick(64)
+        let sampled = t.draw<u64>() >> t.pick(64)
+        let one_in = t.draw<u64>() >> t.pick(64)
+        match leftover_limit(total, sampled, one_in) {
+            .Some(n) => sampled >= 1 && sampled <= total && one_in >= 2 && n >= 1 && n <= total - sampled + 1
+            .None => sampled == 0 || sampled > total || one_in < 2
+        }
+    }
+}

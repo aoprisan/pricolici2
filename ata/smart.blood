@@ -53,13 +53,105 @@ pub enum AttributeState {
     FailingNow
 }
 
-/// SMART READ DATA: the attribute table, bytes 2 to 361.
+/// Off-line data collection status. ACS-3, Table 131. The standard gives no meaning to bit 7, but lists
+/// most values with and without it.
+@derive(Copy, Eq, Show)
+pub enum OfflineStatus {
+    /// 00h or 80h
+    NeverStarted
+    /// 02h or 82h
+    Completed
+    /// 03h
+    InProgress
+    /// 04h or 84h
+    Suspended
+    /// 05h or 85h: an interrupting command from the host.
+    AbortedByHost
+    /// 06h or 86h: a fatal error.
+    AbortedByDevice
+    /// 40h to 7Fh and C0h to FFh.
+    VendorSpecific(u8)
+    /// Reserved.
+    Unknown(u8)
+}
+
+/// Self-test execution status. ACS-3, Table 132.
+@derive(Copy, Eq, Show)
+pub enum SelfTestStatus {
+    /// 0h: the last self-test found no error, or there is no status. The drive does not say which.
+    NoErrorOrNoStatus
+    /// 1h
+    AbortedByHost
+    /// 2h
+    InterruptedByReset
+    /// 3h: a fatal or unknown error, and the test could not be completed.
+    FatalError
+    /// 4h
+    FailedUnknownElement
+    /// 5h
+    FailedElectrical
+    /// 6h
+    FailedServoOrSeek
+    /// 7h
+    FailedRead
+    /// 8h
+    FailedSuspectedHandlingDamage
+    /// Fh
+    InProgress
+    /// 9h to Eh are reserved.
+    Unknown(u8)
+}
+
+/// What the off-line and self-test functions can do. ACS-3, Table 133.
+@derive(Copy, Eq, Show)
+pub struct OfflineCapability {
+    /// The whole byte.
+    pub raw: u8
+    /// Bit 0: SMART EXECUTE OFF-LINE IMMEDIATE is implemented.
+    pub execute_immediate: bool
+    /// Bit 2. Set: a new command aborts the collection. Clear: it suspends it.
+    pub aborts_on_command: bool
+    /// Bit 3
+    pub read_scanning: bool
+    /// Bit 4: short and extended self-tests.
+    pub self_test: bool
+    /// Bit 5
+    pub conveyance_self_test: bool
+    /// Bit 6
+    pub selective_self_test: bool
+}
+
+/// SMART READ DATA. The attribute table is in bytes 2 to 361; the fields after it are from ACS-3, Table 130.
 @derive(Eq, Show)
 pub struct SmartData {
     /// Bytes 0 and 1: structure revision, vendor specific.
     pub revision: u16
     /// Entries with a non-zero ID, in table order.
     pub attributes: Vec<SmartAttribute>
+    /// Byte 362.
+    pub offline_status: OfflineStatus
+    /// Byte 363 bits 7:4.
+    pub self_test: SelfTestStatus
+    /// Byte 363 bits 3:0, in steps of 10 percent (ACS-3, 7.48.6.8). Reported only during a self-test, and
+    /// if the value is not above 90.
+    pub self_test_percent_remaining: pricolici.Reported<u8>
+    /// Byte 367.
+    pub offline_capability: OfflineCapability
+    /// Bytes 368 and 369, all bits. ACS-3, 7.48.6.10.
+    pub smart_capability: u16
+    /// Bit 0 of `smart_capability`: SMART data is saved around power saving modes.
+    pub saves_data: bool
+    /// Bit 1 of `smart_capability`: SMART ENABLE/DISABLE ATTRIBUTE AUTOSAVE is supported.
+    pub autosave_command: bool
+    /// Byte 370 bit 0.
+    pub error_logging: bool
+    /// Byte 372: how long to wait before asking for the result of a short self-test. The test can take several times
+    /// longer (ACS-3, 7.48.6.11). Unsupported if there are no self-tests.
+    pub short_test_minutes: pricolici.Reported<u8>
+    /// Byte 373, or bytes 375 and 376 if it is FFh: the same for an extended self-test.
+    pub extended_test_minutes: pricolici.Reported<u16>
+    /// Byte 374: the same for a conveyance self-test. Unsupported if there is none.
+    pub conveyance_test_minutes: pricolici.Reported<u8>
     /// Byte 511: whether all 512 bytes add up to zero modulo 256.
     pub checksum_valid: bool
 }
@@ -87,6 +179,35 @@ pub struct SmartThresholds {
     pub checksum_valid: bool
 }
 
+priv fn offline_status(raw: u8) -> OfflineStatus {
+    match raw {
+        0x00 | 0x80 => .NeverStarted
+        0x02 | 0x82 => .Completed
+        0x03 => .InProgress
+        0x04 | 0x84 => .Suspended
+        0x05 | 0x85 => .AbortedByHost
+        0x06 | 0x86 => .AbortedByDevice
+        n if n & 0x40 != 0 => .VendorSpecific(n)
+        n => .Unknown(n)
+    }
+}
+
+priv fn self_test_status(code: u8) -> SelfTestStatus {
+    match code {
+        0x0 => .NoErrorOrNoStatus
+        0x1 => .AbortedByHost
+        0x2 => .InterruptedByReset
+        0x3 => .FatalError
+        0x4 => .FailedUnknownElement
+        0x5 => .FailedElectrical
+        0x6 => .FailedServoOrSeek
+        0x7 => .FailedRead
+        0x8 => .FailedSuspectedHandlingDamage
+        0xf => .InProgress
+        n => .Unknown(n)
+    }
+}
+
 pub fn SmartData.decode(raw: [u8]) -> SmartData fails { pricolici.DecodeError } {
     if raw.len() < SECTOR_SIZE { fail .Short { need: SECTOR_SIZE, got: raw.len() } }
     let attributes: Vec<SmartAttribute> = []
@@ -103,7 +224,33 @@ pub fn SmartData.decode(raw: [u8]) -> SmartData fails { pricolici.DecodeError } 
             reserved: raw[at + 11]
         })
     }
-    SmartData { revision: word(raw, 0), attributes, checksum_valid: block_sum(raw) == 0 }
+    let can = raw[367].to_u16()
+    let capability = word(raw, 184)
+    let tenths = raw[363] & 0x0f
+    SmartData {
+        revision: word(raw, 0)
+        attributes
+        offline_status: offline_status(raw[362])
+        self_test: self_test_status(raw[363] >> 4)
+        self_test_percent_remaining: if raw[363] >> 4 == 0xf && tenths <= 9 { .Value(tenths * 10) } else { .NotReported }
+        offline_capability: OfflineCapability {
+            raw: raw[367]
+            execute_immediate: bit(can, 0)
+            aborts_on_command: bit(can, 2)
+            read_scanning: bit(can, 3)
+            self_test: bit(can, 4)
+            conveyance_self_test: bit(can, 5)
+            selective_self_test: bit(can, 6)
+        }
+        smart_capability: capability
+        saves_data: bit(capability, 0)
+        autosave_command: bit(capability, 1)
+        error_logging: raw[370] & 1 != 0
+        short_test_minutes: if bit(can, 4) { .Value(raw[372]) } else { .Unsupported }
+        extended_test_minutes: if !bit(can, 4) { .Unsupported } else if raw[373] == 0xff { .Value(std.bytes.load_u16_le(raw, 375)) } else { .Value(raw[373].to_u16()) }
+        conveyance_test_minutes: if bit(can, 5) { .Value(raw[374]) } else { .Unsupported }
+        checksum_valid: block_sum(raw) == 0
+    }
 }
 
 pub fn SmartThresholds.decode(raw: [u8]) -> SmartThresholds fails { pricolici.DecodeError } {

@@ -27,6 +27,7 @@ priv fn check_every_length(raw: [u8]) -> bool {
             if n < CAPACITY_SIZE { good = false }
         }
         if (try Inquiry.decode(part)) is .Ok(_) && n < INQUIRY_SIZE { good = false }
+        let _ = try Sense.decode_pass_through(part)
         if (try Sense.decode(part)) is .Ok(s) {
             let _ = s.progress()
             if n < SENSE_HEADER { good = false }
@@ -301,4 +302,18 @@ test "sense response codes, and the key specific flags as sent" {
 
 test "a wrong VPD page names the page it found" {
     assert (try UnitSerial.decode([0u8, 0x83, 0, 0])) == .Err(.Mismatch { at: 1, want: 0x80, got: 0x83 })
+}
+
+test "pass-through sense data holds registers whatever the code is" {
+    let raw: Vec<u8> = [0x70, 0, 0x0b, 0x11, 0x22, 0x33, 0x44, 10, 0xc5, 0x55, 0x66, 0x77, 0x47, 0, 0, 0, 0, 0]
+    let want = AtaRegisters { extend: true, error: 0x11, status: 0x22, device: 0x33, count: 0x44, lba: 0x77_6655, high_bytes_lost: true }
+    assert Sense.decode(raw)?.ata is .None
+    assert Sense.decode_pass_through(raw)?.ata == .Some(want)
+    // Bytes 9 to 11 have to be there.
+    assert Sense.decode_pass_through(raw[0..12])?.ata == .Some(want)
+    assert Sense.decode_pass_through(raw[0..11])?.ata is .None
+    // Descriptor format does not depend on the caller.
+    raw[0] = 0x72
+    raw[7] = 0
+    assert Sense.decode_pass_through(raw)? == Sense.decode(raw)?
 }

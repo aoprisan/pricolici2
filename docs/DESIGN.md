@@ -22,12 +22,17 @@ scsi/inquiry.blood       pricolici.scsi: Inquiry and the VPD pages
 scsi/capacity.blood      pricolici.scsi: Capacity16
 scsi/sense.blood         pricolici.scsi: Sense, AtaRegisters
 facts.blood              pricolici: DriveFacts
+conflicts.blood          pricolici: DriveFacts.conflicts
+differences.blood        pricolici: DriveFacts.differences
+sampling.blood           pricolici: leftover_limit, sample_size
 pricolici-dump/          separate member: the command line program
 *_tests.blood            tests; the fixture reader is fixture_tests.blood
 fixtures/                text fixtures
+tools/emulated/          comparison with the reference tools on emulated drives
 ```
 
-`facts.blood` is the only library file that uses more than one protocol namespace.
+`facts.blood`, `conflicts.blood` and `differences.blood` are the only library files that use more than one
+protocol namespace.
 
 ## Decoding
 
@@ -59,10 +64,33 @@ Each topic is a list with one `Fact` for every structure that covers it: a `Repo
 So a USB bridge and the drive behind it can disagree in plain sight. An empty list means that no structure
 given so far covers the topic. There is no verdict, no preferred source and no recommended erase method.
 
+`f.conflicts()` lists where these claims contradict each other. Each conflict has a `Rule`, whose doc comment
+gives the clause that it comes from, and two claims. It is not a verdict:
+
+- A conflict often has a harmless cause. A USB bridge may give its own name, and firmware makers get fields wrong.
+- No conflict proves nothing. A drive can be wrong and consistent.
+- A value that is not reported, or a blank text, never conflicts.
+
+`before.differences(after)` lists what changed between two looks at a drive. It compares a structure
+only if both sides have it. A changed serial number may mean that these are two drives. Neither function says
+whether data was erased.
+
+## Sampling
+
+`leftover_limit(total, sampled, one_in)` is a calculation only: the library reads no blocks. A sample without
+replacement follows the hypergeometric distribution. The function replaces it by two simpler upper bounds, takes the
+better one and rounds up, so the result is never too small. The tests compare it with the exact distribution
+for every sample of up to 40 blocks, and for four large drives calculated separately.
+
 ## pricolici-dump
 
 It resolves the path, and refuses `/dev`, `/proc`, `/sys` and anything that is not a regular file before it
 opens anything. Files over 1 MiB are refused too. Exit status: 0 done, 1 bad input, 2 bad command line.
+
+`--explain` looks each printed value up in the tables of `explain.blood`, which give its bytes or bits, the bits
+that decide whether and how it is read, and its name in the specification. The tables repeat what the decoders do, so
+a test compares the two: it flips every bit of random structures, and checks that a value changes only
+with the bits that the table names, and that every bit named as the value can change it.
 
 ## Reference documents
 

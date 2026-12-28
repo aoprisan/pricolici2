@@ -1,10 +1,14 @@
 namespace pricolici_dump
 
-priv const USAGE: str = "usage: pricolici-dump [--json] TYPE FILE
+priv const USAGE: str = "usage: pricolici-dump [--json] [--explain] TYPE FILE
        pricolici-dump [--json] facts TYPE=FILE...
+       pricolici-dump [--json] compare TYPE=FILE... -- TYPE=FILE...
+       pricolici-dump [--json] sample BLOCKS READ [ONE_IN]
 
 Decodes a saved binary file and prints it as text, or as JSON with --json.
-It never opens a device.
+It never opens a device. With --explain, every value comes with its place in
+the file, the bytes there, and the table of the specification. It does not
+work with sense data, facts or compare.
 
 TYPE is one of:
   nvme-id-ctrl     Identify Controller (4096 bytes)
@@ -19,10 +23,18 @@ TYPE is one of:
   scsi-vpd         VPD page 00h, 80h, 83h or B1h
   scsi-capacity    READ CAPACITY(16) data (32 bytes)
   scsi-sense       sense data, fixed or descriptor format
+  scsi-sense-ata   the same, of an ATA PASS-THROUGH command
 
-facts puts together what several files of the same drive say. It does not
-take nvme-completion or scsi-sense, and needs ata-smart and ata-thresholds
-together.
+facts puts together what several files of the same drive say, and lists
+where they contradict each other. compare lists what changed from the
+files before -- to those after it. Both do not take nvme-completion or
+sense data, and need ata-smart and ata-thresholds together.
+
+sample reads no file. Of BLOCKS addressable blocks, READ were read at random
+and none held leftover data: it calculates how many blocks could still hold
+some. The chance to be wrong is at most 1 in ONE_IN (20 if left out).
+
+None of these shows whether data was erased.
 "
 
 /// Larger than any structure this program knows.
@@ -94,6 +106,7 @@ pub fn dump_one(kind: str, raw: [u8]) -> Doc fails { pricolici.DecodeError, Faul
         }
         "scsi-capacity" => dump_scsi_capacity(mut d, pricolici.scsi.Capacity16.decode(raw)?)
         "scsi-sense" => dump_scsi_sense(mut d, pricolici.scsi.Sense.decode(raw)?)
+        "scsi-sense-ata" => dump_scsi_sense(mut d, pricolici.scsi.Sense.decode_pass_through(raw)?)
         _ => fail Fault { msg: "unknown type: $kind", usage: true }
     }
     d
@@ -125,7 +138,7 @@ priv fn add_part(mut f: pricolici.DriveFacts, kind: str, raw: [u8]) fails { pric
     }
 }
 
-pub fn dump_parts(parts: Vec<Part>) -> Doc fails { pricolici.DecodeError, Fault } {
+priv fn collect(parts: Vec<Part>) -> pricolici.DriveFacts fails { pricolici.DecodeError, Fault } {
     let f = pricolici.DriveFacts.new()
     let data: Option<pricolici.ata.SmartData> = .None
     let limits: Option<pricolici.ata.SmartThresholds> = .None
@@ -141,33 +154,104 @@ pub fn dump_parts(parts: Vec<Part>) -> Doc fails { pricolici.DecodeError, Fault 
         (.None, .None) => {}
         _ => fail Fault { msg: "ata-smart and ata-thresholds are needed together", usage: true }
     }
+    f
+}
+
+pub fn dump_parts(parts: Vec<Part>) -> Doc fails { pricolici.DecodeError, Fault } {
     let d = Doc.new()
     d.text("structure", "facts")
-    dump_facts(mut d, f)
+    dump_facts(mut d, collect(parts)?)
+    d
+}
+
+/// The type, with the page code for a VPD page.
+priv fn part_name(p: Part) -> str {
+    if p.kind == "scsi-vpd" && p.raw.len() > 1 { "scsi-vpd ${hex(p.raw[1].to_u64(), 2)}" } else { p.kind.clone() }
+}
+
+priv fn only_in(mut out: Vec<str>, side: str, these: Vec<Part>, others: Vec<Part>) {
+    for p in these {
+        let name = part_name(p)
+        let found = false
+        for q in others { if part_name(q) == name { found = true } }
+        if !found { out.push("$name: only $side") }
+    }
+}
+
+pub fn dump_compare(before: Vec<Part>, after: Vec<Part>) -> Doc fails { pricolici.DecodeError, Fault } {
+    let one_sided: Vec<str> = []
+    only_in(mut one_sided, "before", before, after)
+    only_in(mut one_sided, "after", after, before)
+    let d = Doc.new()
+    d.text("structure", "compare")
+    dump_differences(mut d, collect(before)?, collect(after)?, one_sided)
+    d
+}
+
+priv fn read_parts(pairs: [str]) -> Vec<Part> needs { std.sys.Fs } fails { Fault } {
+    let parts: Vec<Part> = []
+    for text in pairs {
+        let pair = std.text.split_once(text, "=") catch {
+            NotFound => fail Fault { msg: "expected TYPE=FILE, got $text", usage: true }
+        }
+        parts.push(Part { kind: pair.before.clone(), raw: read_saved(pair.after)? })
+    }
+    parts
+}
+
+priv fn count(text: str) -> u64 fails { Fault } {
+    std.text.parse_u64(text) catch { _ => fail Fault { msg: "not a whole number: $text", usage: true } }
+}
+
+pub fn dump_sample(blocks: u64, read: u64, one_in: u64) -> Doc fails { Fault } {
+    let limit = pricolici.leftover_limit(blocks, read, one_in) ?? {
+        fail Fault { msg: "READ must be from 1 to BLOCKS, and ONE_IN at least 2", usage: true }
+    }
+    let d = Doc.new()
+    d.text("structure", "sample")
+    d.big("blocks", "$blocks")
+    d.big("read_at_random", "$read")
+    d.big("one_in", "$one_in")
+    d.big("fewer_than_blocks", "$limit")
+    d.text("assumes", "every block was equally likely to be read, and the drive returned what is on its media")
+    d.text("leaves_out", "spare area, retired blocks and other places without an address")
     d
 }
 
 /// Runs one command line and returns what to print.
 pub fn run(args: Vec<str>) -> str needs { std.sys.Fs } fails { Fault } {
     let json = false
+    let places = false
     let rest: Vec<str> = []
     for a in args {
         if a == "--help" || a == "-h" { return USAGE }
-        if a == "--json" { json = true } else if a.starts_with("-") {
+        if a == "--json" { json = true } else if a == "--explain" { places = true } else if a.starts_with("-") && a != "--" {
             fail Fault { msg: "unknown option: $a", usage: true }
         } else { rest.push(a.clone()) }
     }
     if rest.len() < 2 { fail Fault { msg: "a type and a file are needed", usage: true } }
+    if places && (rest[0] == "facts" || rest[0] == "compare" || rest[0] == "sample") {
+        fail Fault { msg: "--explain works on one file at a time", usage: true }
+    }
     let doc = Doc.new()
-    if rest[0] == "facts" {
-        let parts: Vec<Part> = []
-        for i in 1..rest.len() {
-            let pair = std.text.split_once(rest[i], "=") catch {
-                NotFound => fail Fault { msg: "expected TYPE=FILE, got ${rest[i]}", usage: true }
-            }
-            parts.push(Part { kind: pair.before.clone(), raw: read_saved(pair.after)? })
-        }
+    if rest[0] == "sample" {
+        if rest.len() < 3 || rest.len() > 4 { fail Fault { msg: "sample needs BLOCKS and READ", usage: true } }
+        doc = dump_sample(count(rest[1])?, count(rest[2])?, if rest.len() == 4 { count(rest[3])? } else { 20 })?
+    } else if rest[0] == "facts" {
+        let parts = read_parts(rest[1..rest.len()])?
         doc = dump_parts(parts) catch {
+            Fault { msg, usage } => fail Fault { msg, usage }
+            e => fail fault(explain(e))
+        }
+    } else if rest[0] == "compare" {
+        let split: u64 = 0
+        for i in 0..rest.len() { if rest[i] == "--" && split == 0 { split = i } }
+        if split < 2 || split + 1 >= rest.len() {
+            fail Fault { msg: "compare needs files, then --, then files", usage: true }
+        }
+        let before = read_parts(rest[1..split])?
+        let after = read_parts(rest[split + 1..rest.len()])?
+        doc = dump_compare(before, after) catch {
             Fault { msg, usage } => fail Fault { msg, usage }
             e => fail fault(explain(e))
         }
@@ -177,6 +261,14 @@ pub fn run(args: Vec<str>) -> str needs { std.sys.Fs } fails { Fault } {
         doc = dump_one(rest[0], raw) catch {
             Fault { msg, usage } => fail Fault { msg, usage }
             e => fail fault("${rest[1]}: ${explain(e)}")
+        }
+        if places {
+            let list = origins(rest[0], raw, doc) catch {
+                BadTable { line } => fail fault("--explain has a mistake in its table: $line")
+            }
+            let known = list ?? { fail fault("--explain does not know the type ${rest[0]}") }
+            if !json { return explain_text(rest[0], raw, known) }
+            doc = explain_doc(rest[0], raw, known)
         }
     }
     if json { doc.to_json() } else { doc.to_text() }

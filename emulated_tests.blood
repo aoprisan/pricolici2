@@ -1,0 +1,81 @@
+namespace pricolici
+
+/// Structures that QEMU's emulated drives sent, so bytes that nobody here made up. The expected
+/// values come from nvme-cli, smartctl, hdparm and sg3_utils, which read the same drives.
+/// `tools/emulated` repeats the comparison with many more structures.
+priv fn emulated(name: str) -> Vec<u8> needs { std.sys.Fs } fails { fixture.BadFixture, std.sys.IoError, std.Malformed } {
+    let f = fixture.load("fixtures/emulated/$name.hex")?
+    assert f.kind is .Emulated
+    f.bytes.clone()
+}
+
+test "emulated NVMe drives" {
+    provide { std.sys.SystemFs } {
+        let c = nvme.IdentifyController.decode(emulated("nvme-identify-controller")?)?
+        assert c.vendor_id == 6966 && c.subsystem_vendor_id == 6900
+        assert c.serial.text() == .Some("EMULATED-NVME-0") && c.model.text() == .Some("QEMU NVMe Ctrl")
+        assert c.firmware.text() == .Some("8.2.2") && c.version == .Value(66560)
+        assert c.admin_commands == 298 && c.namespaces == 256
+        assert c.warning_temperature == .Value(343) && c.critical_temperature == .Value(373)
+        assert c.sanitize is .Unsupported
+        let n = nvme.IdentifyNamespace.decode(emulated("nvme-identify-namespace")?)?
+        assert n.size_blocks == 129055 && n.format_index == 1 && n.metadata_extended
+        assert n.protection is .Type2 && n.formats.len() == 8
+        assert n.formats[1].metadata_bytes == 8 && n.formats[1].data_shift == 9
+        assert n.nguid is .NotReported
+        assert n.eui64 == .Value([0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28])
+        let s = nvme.SmartLog.decode(emulated("nvme-smart")?)?
+        assert s.critical_warning.raw == 5 && s.temperature == 323
+        assert s.data_units_read == .Value(Counter128 { lo: 12, hi: 0 })
+        assert s.data_units_written == .Value(Counter128 { lo: 7, hi: 0 })
+        assert s.host_reads == Counter128 { lo: 14, hi: 0 } && s.host_writes == Counter128 { lo: 6, hi: 0 }
+    }
+}
+
+test "emulated ATA drives" {
+    provide { std.sys.SystemFs } {
+        let d = ata.IdentifyDevice.decode(emulated("ata-identify-device")?)?
+        assert d.kind is .Ata && !d.incomplete
+        assert d.serial.text() == .Some("EMULATED-ATA-0") && d.model.text() == .Some("EMULATED-DISK")
+        assert d.firmware.text() == .Some("2.5+")
+        assert d.sectors_28 == .Value(131072) && d.sectors_48 == .Value(131072)
+        assert d.logical_sector_bytes == .Value(512) && d.physical_sector_bytes == .Value(4096)
+        assert d.rotation == .Rpm(7200) && d.trim && d.smart is .Enabled
+        assert d.world_wide_name == .Value(0x5001_0203_0405_0607)
+        assert d.security is .Unsupported && d.checksum == .NotReported { signature: 0 }
+        let p = ata.IdentifyDevice.decode(emulated("ata-identify-packet-device")?)?
+        assert p.kind is .Atapi && p.model.text() == .Some("QEMU DVD-ROM")
+        let a = ata.SmartData.decode(emulated("ata-smart-data")?)?
+        let t = ata.SmartThresholds.decode(emulated("ata-smart-thresholds")?)?
+        assert a.checksum_valid && t.checksum_valid && a.revision == 1
+        // From smartctl: status 130, short 2 minutes, extended 54 minutes, no conveyance test.
+        assert a.offline_status is .Completed && a.self_test is .NoErrorOrNoStatus
+        assert a.offline_capability.raw == 25 && a.smart_capability == 3 && a.error_logging
+        assert a.short_test_minutes == .Value(2) && a.extended_test_minutes == .Value(54) && a.conveyance_test_minutes is .Unsupported
+        assert a.attributes.len() == 7 && t.thresholds.len() == 7
+        let heat = a.attributes[6]
+        assert heat.id == 190 && heat.current == 69 && heat.worst == 69 && heat.flags == 3
+        assert heat.raw_u48() == 522125343
+        assert t.for_attribute(heat) == .Some(ata.SmartThreshold { slot: 6, id: 190, threshold: 50 })
+    }
+}
+
+test "emulated ATA drive behind the SAT layer of Linux" {
+    provide { std.sys.SystemFs } {
+        let v = scsi.DeviceIdentification.decode(emulated("scsi-vpd-device-identification")?)?
+        assert v.designators.len() == 3 && v.designators[2].kind is .Naa
+        assert v.designators[2].data == [0x50, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07]
+        // The command asked for log FEh, whose address goes in LBA bits 7:0.
+        let raw = emulated("scsi-sense-fixed-ata")?
+        assert scsi.Sense.decode(raw)?.ata is .None
+        let s = scsi.Sense.decode_pass_through(raw)?
+        assert s.key is .AbortedCommand && s.information is .NotReported
+        let .Some(r) = s.ata else { return assert false }
+        assert r.lba == 0xfe && r.count == 1 && r.status == 0x41 && r.error == 4 && r.extend
+        // SMART RETURN STATUS leaves 4Fh and C2h in the middle and high LBA bytes: no threshold exceeded.
+        let q = scsi.Sense.decode(emulated("scsi-sense-descriptor-ata")?)?
+        assert q.key is .RecoveredError && q.asc == .Value(0) && q.ascq == .Value(0x1d)
+        let .Some(z) = q.ata else { return assert false }
+        assert z.lba == 0xc24f00 && z.status == 0x50 && z.error == 0
+    }
+}

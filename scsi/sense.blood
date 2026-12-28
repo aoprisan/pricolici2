@@ -149,8 +149,8 @@ priv fn ata_from_descriptor(d: [u8]) -> Option<AtaRegisters> {
     })
 }
 
-priv fn decode_fixed(raw: [u8], end: u64, truncated: bool) -> Sense {
-    let is_ata = end > 13 && raw[12] == 0x00 && raw[13] == 0x1d
+priv fn decode_fixed(raw: [u8], end: u64, truncated: bool, pass_through: bool) -> Sense {
+    let is_ata = if pass_through { end > 11 } else { end > 13 && raw[12] == 0x00 && raw[13] == 0x1d }
     Sense {
         format: .Fixed
         deferred: raw[0] & 1 != 0
@@ -221,14 +221,26 @@ priv fn decode_descriptors(raw: [u8], end: u64, truncated: bool) -> Sense fails 
 
 /// Decodes sense data. Bytes past the length the device gives (byte 7) are ignored, since sense
 /// buffers are often larger than the data.
-pub fn Sense.decode(raw: [u8]) -> Sense fails { pricolici.DecodeError } {
+///
+/// In fixed format, `ata` is filled only for sense code 00h/1Dh. If the data answers an ATA
+/// PASS-THROUGH command, use `Sense.decode_pass_through`.
+pub fn Sense.decode(raw: [u8]) -> Sense fails { pricolici.DecodeError } { decode_as(raw, false)? }
+
+/// Decodes the sense data of an ATA PASS-THROUGH command. In fixed format the ATA registers are then in
+/// bytes 3 to 6 and 8 to 11 whatever the sense code is (T10/08-344r2 Table 109). Linux sends them so
+/// for a command that failed, with a code such as 00h/00h. Nothing in the bytes tells this
+/// apart from an ordinary error, so the caller must know which command was sent. A device that
+/// rejects the command itself (key ILLEGAL REQUEST) sends no registers, and `ata` is then meaningless.
+pub fn Sense.decode_pass_through(raw: [u8]) -> Sense fails { pricolici.DecodeError } { decode_as(raw, true)? }
+
+priv fn decode_as(raw: [u8], pass_through: bool) -> Sense fails { pricolici.DecodeError } {
     if raw.len() < SENSE_HEADER { fail .Short { need: SENSE_HEADER, got: raw.len() } }
     let code = raw[0] & 0x7f
     if code < 0x70 || code > 0x73 { fail .Mismatch { at: 0, want: 0x70, got: code.to_u64() } }
     let declared = SENSE_HEADER + raw[7].to_u64()
     let truncated = declared > raw.len()
     let end = if truncated { raw.len() } else { declared }
-    if code < 0x72 { decode_fixed(raw, end, truncated) } else { decode_descriptors(raw, end, truncated)? }
+    if code < 0x72 { decode_fixed(raw, end, truncated, pass_through) } else { decode_descriptors(raw, end, truncated)? }
 }
 
 /// PROGRESS INDICATION (SPC-3 Table 22), in parts of 65,536: for example of a format or a sanitize. It is

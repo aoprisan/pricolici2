@@ -103,6 +103,8 @@ test "a changed byte breaks the checksum, and no signature means not reported" {
 
 test "security bits are read one at a time" {
     let raw = fill(SECTOR_SIZE, 0)
+    assert IdentifyDevice.decode(raw)?.security is .NotReported
+    set(mut raw, 83, 0x4000)
     assert IdentifyDevice.decode(raw)?.security is .Unsupported
     for n in 1..16 {
         set(mut raw, 128, ((1u64 << n) | 1).to_u16())
@@ -120,6 +122,8 @@ test "security bits are read one at a time" {
 
 test "sanitize bits are read one at a time" {
     let raw = fill(SECTOR_SIZE, 0)
+    assert IdentifyDevice.decode(raw)?.sanitize is .NotReported
+    set(mut raw, 83, 0x4000)
     assert IdentifyDevice.decode(raw)?.sanitize is .Unsupported
     for n in 0..16 {
         set(mut raw, 59, ((1u64 << n) | 0x1000).to_u16())
@@ -187,7 +191,11 @@ test "feature words count only when marked valid" {
 test "sector sizes and capacity" {
     let raw = fill(SECTOR_SIZE, 0)
     let d = IdentifyDevice.decode(raw)?
-    assert d.sectors_28 is .Unsupported && d.sectors() is .None && d.size_bytes() is .None
+    assert d.sectors_28 is .NotReported && d.sectors_extended is .NotReported
+    assert d.sectors() is .None && d.size_bytes() is .None
+    set(mut raw, 83, 0x4000)
+    let v = IdentifyDevice.decode(raw)?
+    assert v.sectors_28 is .Unsupported && v.sectors_extended is .Unsupported
     assert d.logical_sector_bytes == .Value(512)
     set(mut raw, 49, 0x0200)
     assert IdentifyDevice.decode(raw)?.sectors_28 == .Value(0)
@@ -267,4 +275,36 @@ test "words 69, 119 and 169 are read one bit at a time" {
     set(mut alone, 169, 0xffff)
     assert !IdentifyDevice.decode(alone)?.trim
     assert d.sectors_extended is .NotReported && d.sanitize is .NotReported
+}
+
+test "SMART self-test status and times" {
+    let raw: Vec<u8> = Vec.filled(512, 0)
+    let zero = SmartData.decode(raw)?
+    assert zero.offline_status is .NeverStarted && zero.self_test is .NoErrorOrNoStatus
+    assert zero.short_test_minutes is .Unsupported && zero.extended_test_minutes is .Unsupported && zero.conveyance_test_minutes is .Unsupported
+    // Bytes 362 to 376, all different.
+    let part: [u8; 15] = [0x05, 0xf3, 0x11, 0x12, 0x13, 0x31, 0x02, 0x81, 0x01, 0x14, 0x21, 0x22, 0x23, 0x24, 0x25]
+    for i in 0..15 { raw[362 + i] = part[i] }
+    let s = SmartData.decode(raw)?
+    assert s.offline_status is .AbortedByHost && s.self_test is .InProgress
+    assert s.self_test_percent_remaining == .Value(30)
+    let c = s.offline_capability
+    assert c.raw == 0x31 && c.execute_immediate && !c.aborts_on_command && !c.read_scanning
+    assert c.self_test && c.conveyance_self_test && !c.selective_self_test
+    assert s.smart_capability == 0x8102 && !s.saves_data && s.autosave_command && s.error_logging
+    assert s.short_test_minutes == .Value(0x21) && s.extended_test_minutes == .Value(0x22) && s.conveyance_test_minutes == .Value(0x23)
+    raw[373] = 0xff
+    assert SmartData.decode(raw)?.extended_test_minutes == .Value(0x2524)
+    // A percentage above 90 is not valid, and without a running test there is none.
+    raw[363] = 0xfa
+    assert SmartData.decode(raw)?.self_test_percent_remaining is .NotReported
+    raw[363] = 0x73
+    let failed = SmartData.decode(raw)?
+    assert failed.self_test is .FailedRead && failed.self_test_percent_remaining is .NotReported
+    raw[363] = 0x90
+    assert SmartData.decode(raw)?.self_test == .Unknown(9)
+    for (byte, want) in [(0x80u8, OfflineStatus.NeverStarted), (0x82, OfflineStatus.Completed), (0x03, OfflineStatus.InProgress), (0x83, OfflineStatus.Unknown(0x83)), (0x84, OfflineStatus.Suspended), (0x06, OfflineStatus.AbortedByDevice), (0x01, OfflineStatus.Unknown(1)), (0x3f, OfflineStatus.Unknown(0x3f)), (0x40, OfflineStatus.VendorSpecific(0x40)), (0xc0, OfflineStatus.VendorSpecific(0xc0)), (0x87, OfflineStatus.Unknown(0x87))] {
+        raw[362] = byte
+        assert SmartData.decode(raw)?.offline_status == want
+    }
 }

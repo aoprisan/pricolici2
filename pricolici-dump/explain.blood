@@ -1,0 +1,556 @@
+/// `--explain`: where in the file each printed value comes from.
+namespace pricolici_dump
+
+/// One table for each type. A line is: field | where its value is | what else decides it | name in the
+/// specification. The first line of a table names the source of all of them.
+///
+/// `12-15` is bytes 12 to 15, and `12-15.3-7` is bits 3 to 7 of the number in them. `w60-61` is ATA words 60 to 61.
+/// `+` counts from the start of the entry in a list, `end` is the end that the structure declares, and
+/// `inuse` is the data size byte of the format that an NVMe namespace uses.
+///
+/// `explain_tests.blood` checks all of this against the decoders: it flips every bit of a structure and
+/// looks at which printed values change.
+priv const NVME_CONTROLLER: str = "NVMe Base 2.4, Figure 338
+vendor_id | 0-1 | | VID
+subsystem_vendor_id | 2-3 | | SSVID
+serial | 4-23 | | SN
+model | 24-63 | | MN
+firmware | 64-71 | | FR
+controller_id | 78-79 | | CNTLID
+version | 80-83 | | VER
+controller_type | 111 | | CNTRLTYPE
+admin_commands | 256-257 | | OACS
+security_send_receive | 256-257.0 | | OACS.SSRS
+namespace_management | 256-257.3 | | OACS.NMS
+warning_temperature_kelvin | 266-267 | | WCTEMP
+critical_temperature_kelvin | 268-269 | | CCTEMP
+total_capacity_bytes | 280-295 | 256-257.3 | TNVMCAP
+unallocated_capacity_bytes | 296-311 | 256-257.3, 280-295 | UNVMCAP
+sanitize | | 328-331 | SANICAP, unsupported if zero
+sanitize.raw | 328-331 | | SANICAP
+sanitize.crypto_erase | 328-331.0 | | SANICAP.CES
+sanitize.block_erase | 328-331.1 | | SANICAP.BES
+sanitize.overwrite | 328-331.2 | | SANICAP.OWS
+sanitize.verification | 328-331.3 | | SANICAP.VERS
+sanitize.namespace_verification | 328-331.4 | | SANICAP.NVERS
+sanitize.purge_reporting | 328-331.5 | | SANICAP.SPRRS
+sanitize.no_deallocate_inhibited | 328-331.29 | | SANICAP.NDI
+sanitize.no_deallocate_media | 328-331.30-31 | | SANICAP.NODMMAS
+namespaces | 516-519 | | NN
+format | 256-257.1 | | OACS.FNVMS
+format.raw | 524 | | FNA
+format.formats_all_namespaces | 524.0 | | FNA.FNS
+format.erases_all_namespaces | 524.1 | | FNA.SENS
+format.crypto_erase | 524.2 | | FNA.CRYES
+format.broadcast_unsupported | 524.3 | | FNA.FNVMBS"
+
+priv const NVME_NAMESPACE: str = "NVM Command Set 1.3, Figures 123 and 125
+size_blocks | 0-7 | | NSZE
+capacity_blocks | 8-15 | | NCAP
+used_blocks | 16-23 | | NUSE
+size_bytes | 0-7, inuse | 25, 26, 82 | calculated: NSZE x 2^LBADS
+thin_provisioning | 24.0 | | NSFEAT.THINP
+format_index | 26.0-3, 26.5-6 | 25, 82 | FLBAS
+metadata_extended | 26.4 | | FLBAS.MTELBA
+protection | 29.0-2 | | DPS.PIT
+format_percent_remaining | 32 | | FPI
+deallocated_read | 33.0-2 | | DLFEAT.DRB
+allocated_bytes | 48-63 | | NVMCAP
+nguid | 104-119 | | NGUID
+eui64 | 120-127 | | EUI64
+formats | 25, 82 | | NLBAF, NULBAF
+formats[*].index | | | position in the list
+formats[*].metadata_bytes | +0-1 | | LBAF.MS
+formats[*].data_shift | +2 | | LBAF.LBADS
+formats[*].data_bytes | +2 | | calculated: 2^LBADS
+formats[*].performance | +3.0-1 | | LBAF.RP"
+
+priv const NVME_SMART: str = "NVMe Base 2.4, Figures 213 and 214
+critical_warning.raw | 0 | | CW
+critical_warning.spare_below_threshold | 0.0 | | CW.ASCBT
+critical_warning.temperature | 0.1 | | CW.TTC
+critical_warning.reliability_degraded | 0.2 | | CW.NDR
+critical_warning.media_read_only | 0.3 | | CW.AMRO
+critical_warning.backup_failed | 0.4 | | CW.VMBF
+critical_warning.persistent_memory_unreliable | 0.5 | | CW.PMRRO
+critical_warning.personality_indeterminate | 0.6 | | CW.IPS
+temperature_kelvin | 1-2 | | CTEMP
+available_spare_percent | 3 | | AVSP
+spare_threshold_percent | 4 | | AVSPT
+percentage_used | 5 | | PUSED
+endurance_group_warnings | 6 | | EGCWS
+data_units_read | 32-47 | | DUR
+data_units_written | 48-63 | | DUW
+host_reads | 64-79 | | HRC
+host_writes | 80-95 | | HWC
+busy_minutes | 96-111 | | CBT
+power_cycles | 112-127 | | PWRC
+power_on_hours | 128-143 | | POH
+unexpected_power_losses | 144-159 | | UPL
+media_errors | 160-175 | | MDIE
+error_log_entries | 176-191 | | NEILE
+warning_temperature_minutes | 192-195 | | WCTT
+critical_temperature_minutes | 196-199 | | CCTT
+sensors_kelvin | | | always eight
+sensors_kelvin[*] | +0-1 | | TSEN
+thermal_1_transitions | 216-219 | | TMT1TC
+thermal_2_transitions | 220-223 | | TMT2TC
+lifetime_energy_watt_hours | 232-239 | | OLEC"
+
+priv const NVME_SANITIZE: str = "NVMe Base 2.4, Figures 312 and 451
+state | 2-3.0-2 | | SSTAT.SOS
+progress_raw | 0-1 | | SPROG
+progress_of_65536 | 0-1 | 2-3.0-2, 36.0-3 | SPROG
+status_raw | 2-3 | | SSTAT
+overwrite_passes | 2-3.3-7 | | SSTAT.OPC
+global_data_erased | 2-3.8 | | SSTAT.GDE
+verification_canceled | 2-3.9 | | SSTAT.MVCNCLD
+namespace_data_erased | 2-3.10 | | SSTAT.NDE
+purged | 2-3.11 | | SSTAT.PRGD
+command_dword_10 | 4-7 | | SCDW10
+method | 4-7.0-2 | | SCDW10, SANACT
+overwrite_seconds | 8-11 | | ETO
+block_erase_seconds | 12-15 | | ETBE
+crypto_erase_seconds | 16-19 | | ETCE
+overwrite_no_deallocate_seconds | 20-23 | | ETODMM
+block_erase_no_deallocate_seconds | 24-27 | | ETBENMM
+crypto_erase_no_deallocate_seconds | 28-31 | | ETCENMM
+phase | 36.0-3 | | SANS
+failed_phase | 36.4-7 | | FAILS"
+
+priv const NVME_COMPLETION: str = "NVMe Base 2.4, Figures 99 and 101 to 106
+raw | 12-15.17-31 | | Dword 3, STATUS
+code_type | 12-15.25-27 | | STATUS.SCT
+code | 12-15.17-24 | | STATUS.SC
+name | | 12-15.17-27 | name of SCT and SC
+retry_delay | 12-15.28-29 | | STATUS.CRD
+more | 12-15.30 | | STATUS.M
+do_not_retry | 12-15.31 | | STATUS.DNR"
+
+priv const ATA_IDENTIFY: str = "ACS-3 Revision 5 (draft), Table 45
+kind | w0.15 | w0 | general configuration
+incomplete | w0.2 | w2 | general configuration
+serial | w10-19 | | serial number
+firmware | w23-26 | | firmware revision
+model | w27-46 | | model number
+sectors_28 | w60-61 | w49.9, w83.14-15 | sectors for 28-bit commands
+sectors_48 | w100-103 | w83.10, w83.14-15 | addressable sectors
+sectors_extended | w230-233 | w69, w83.14-15 | extended number of addressable sectors
+logical_sector_bytes | w117-118 | w106.12, w106.14-15 | logical sector size, in words
+physical_sector_bytes | w106.0-3 | w106.12-15, w117-118 | logical sectors per physical sector, as a power of two
+size_bytes | w60-61, w100-103, w230-233 | w49.9, w69, w83.10, w83.14-15, w106.12, w106.14-15, w117-118 | calculated: sectors x logical size
+rotation | w217 | | nominal media rotation rate
+security | w128.0 | w128, w83.14-15 | security supported
+security.raw | w128 | | security status
+security.enabled | w128.1 | | security enabled
+security.locked | w128.2 | | security locked
+security.frozen | w128.3 | | security frozen
+security.count_expired | w128.4 | | security count expired
+security.enhanced_erase | w128.5 | | enhanced security erase supported
+security.level_maximum | w128.8 | | master password capability
+security.erase_time | w89 | | time for a normal erase, units of 2 minutes
+security.enhanced_erase_time | w90 | w128.5 | time for an enhanced erase, units of 2 minutes
+security_feature | w82.1, w85.1 | w83.14-15, w87.14-15 | Security supported, enabled
+sanitize | w59.12 | w59, w83.14-15 | Sanitize Device feature set supported
+sanitize.raw | w59 | | Sanitize support
+sanitize.crypto_scramble | w59.13 | | CRYPTO SCRAMBLE EXT
+sanitize.overwrite | w59.14 | | OVERWRITE EXT
+sanitize.block_erase | w59.15 | | BLOCK ERASE EXT
+sanitize.antifreeze_lock | w59.10 | | SANITIZE ANTIFREEZE LOCK EXT
+smart | w82.0, w85.0 | w83.14-15, w87.14-15 | SMART supported, enabled
+host_protected_area | w82.10, w85.10 | w83.14-15, w87.14-15 | obsolete in ACS-3
+device_configuration_overlay | w83.11 | w83.14-15 | obsolete in ACS-3
+accessible_max_address | w119.8 | w86.15, w87.14-15, w119.14-15 | Accessible Max Address Configuration supported
+encrypts_all_data | w69.4 | w69 | all user data is encrypted
+trim | w169.0 | w169 | TRIM supported
+world_wide_name | w108-111 | w87.8, w87.14-15 | world wide name
+checksum | w255 | w0-254 | integrity word"
+
+priv const ATA_SMART: str = "ACS-3 Revision 5 (draft), Tables 130 to 133; attributes are vendor specific, layout as in smartmontools and openSeaChest
+revision | 0-1 | | structure revision
+checksum_valid | 511 | 0-510 | checksum
+attributes | 2-361 | | entries with an ID other than 0
+attributes[*].slot | | | position in the table
+attributes[*].id | +0 | | attribute ID
+attributes[*].heuristic_name | | +0 | a usual name for this ID, not from the drive
+attributes[*].flags | +1-2 | | status flags
+attributes[*].prefailure | +1-2.0 | | status flags
+attributes[*].online | +1-2.1 | | status flags
+attributes[*].current | +3 | | normalized value
+attributes[*].worst | +4 | | worst normalized value
+attributes[*].raw_bytes | +5-10 | | vendor specific
+attributes[*].raw_u48 | +5-10 | | vendor specific
+attributes[*].reserved | +11 | | reserved
+offline_status | 362 | | off-line data collection status
+self_test | 363.4-7 | | self-test execution status
+self_test_percent_remaining | 363.0-3 | 363.4-7 | percent self-test remaining, in tens
+offline_capability.raw | 367 | | off-line data collection capability
+offline_capability.execute_immediate | 367.0 | | EXECUTE OFF-LINE IMMEDIATE IMPLEMENTED
+offline_capability.aborts_on_command | 367.2 | | ABORT/RESTART OFF-LINE BY HOST
+offline_capability.read_scanning | 367.3 | | OFF-LINE READ SCANNING IMPLEMENTED
+offline_capability.self_test | 367.4 | | SELF-TEST IMPLEMENTED
+offline_capability.conveyance_self_test | 367.5 | | CONVEYANCE SELF-TEST IMPLEMENTED
+offline_capability.selective_self_test | 367.6 | | SELECTIVE SELF-TEST IMPLEMENTED
+smart_capability | 368-369 | | SMART capability
+saves_data | 368-369.0 | | SMART capability
+autosave_command | 368-369.1 | | SMART capability
+error_logging | 370.0 | | error logging capability
+short_test_minutes | 372 | 367.4 | short self-test recommended polling time
+extended_test_minutes | 373, 375-376 | 367.4 | extended self-test recommended polling time
+conveyance_test_minutes | 374 | 367.5 | conveyance self-test recommended polling time"
+
+priv const ATA_THRESHOLDS: str = "vendor specific; layout as in smartmontools and openSeaChest
+revision | 0-1 | | structure revision
+checksum_valid | 511 | 0-510 | checksum
+thresholds | 2-361 | | entries with an ID other than 0
+thresholds[*].slot | | | position in the table
+thresholds[*].id | +0 | | attribute ID
+thresholds[*].threshold | +1 | | threshold"
+
+priv const SCSI_INQUIRY: str = "SPC-3 (draft T10/08-309r0), Table 81
+qualifier | 0.5-7 | | PERIPHERAL QUALIFIER
+device_type | 0.0-4 | | PERIPHERAL DEVICE TYPE
+removable | 1.7 | | RMB
+version | 2 | | VERSION
+response_format | 3.0-3 | | RESPONSE DATA FORMAT
+additional_length | 4 | | ADDITIONAL LENGTH
+protect | 5.0 | | PROTECT
+enclosure_services | 6.6 | | ENCSERV
+vendor | 8-15 | | T10 VENDOR IDENTIFICATION
+product | 16-31 | | PRODUCT IDENTIFICATION
+revision | 32-35 | | PRODUCT REVISION LEVEL"
+
+priv const SCSI_PAGES: str = "SPC-3 (draft T10/08-309r0), Table 330
+page | 1 | | PAGE CODE
+pages | 2-3 | | PAGE LENGTH
+pages[*] | +0 | | a supported page"
+
+priv const SCSI_SERIAL: str = "SPC-3 (draft T10/08-309r0), Table 331
+page | 1 | | PAGE CODE
+serial | 4-end | 2-3 | PRODUCT SERIAL NUMBER"
+
+priv const SCSI_IDENTIFICATION: str = "SPC-3 (draft T10/08-309r0), Tables 293 to 297
+page | 1 | | PAGE CODE
+designators | 2-3 | | PAGE LENGTH
+designators[*].type | +1.0-3 | | DESIGNATOR TYPE
+designators[*].association | +1.4-5 | | ASSOCIATION
+designators[*].code_set | +0.0-3 | | CODE SET
+designators[*].protocol | +0.4-7 | +1.4-5, +1.7 | PROTOCOL IDENTIFIER, with PIV
+designators[*].data | +4-end | +0.0-3, +3 | DESIGNATOR"
+
+priv const SCSI_CHARACTERISTICS: str = "SBC-3 (proposal T10/07-472r0), Tables 131 and 132; Seagate 100293068 Rev. L, Table 515
+page | 1 | | PAGE CODE
+rotation | 4-5 | | MEDIUM ROTATION RATE
+form_factor | 7.0-3 | | NOMINAL FORM FACTOR
+zoned | 8.4-5 | | ZONED"
+
+priv const SCSI_CAPACITY: str = "SBC-3 (proposal T10/08-356r5), Table 47
+last_block | 0-7 | | RETURNED LOGICAL BLOCK ADDRESS
+blocks | 0-7 | | calculated: last block + 1
+block_bytes | 8-11 | | LOGICAL BLOCK LENGTH IN BYTES
+size_bytes | 0-7, 8-11 | | calculated: blocks x block length
+protection_enabled | 12.0 | | PROT_EN
+protection_field | 12.1-3 | | P_TYPE
+physical_exponent | 13.0-3 | | LOGICAL BLOCKS PER PHYSICAL BLOCK EXPONENT
+unmap_managed | 14.7 | | LBPME
+unmapped_reads_zero | 14.6 | | LBPRZ
+lowest_aligned_block | 14-15.0-13 | | LOWEST ALIGNED LOGICAL BLOCK ADDRESS"
+
+priv fn table_for(kind: str, raw: [u8]) -> Option<str> {
+    match kind {
+        "nvme-id-ctrl" => .Some(NVME_CONTROLLER)
+        "nvme-id-ns" => .Some(NVME_NAMESPACE)
+        "nvme-smart" => .Some(NVME_SMART)
+        "nvme-sanitize" => .Some(NVME_SANITIZE)
+        "nvme-completion" => .Some(NVME_COMPLETION)
+        "ata-identify" => .Some(ATA_IDENTIFY)
+        "ata-smart" => .Some(ATA_SMART)
+        "ata-thresholds" => .Some(ATA_THRESHOLDS)
+        "scsi-inquiry" => .Some(SCSI_INQUIRY)
+        "scsi-capacity" => .Some(SCSI_CAPACITY)
+        "scsi-vpd" => if raw.len() < 2 { .None } else {
+            match raw[1] {
+                0x00 => .Some(SCSI_PAGES)
+                0x80 => .Some(SCSI_SERIAL)
+                0x83 => .Some(SCSI_IDENTIFICATION)
+                0xb1 => .Some(SCSI_CHARACTERISTICS)
+                _ => .None
+            }
+        }
+        _ => .None
+    }
+}
+
+/// Bytes `from` to `to`, both included. If `partial`, only bits `low` to `high` of the number in them.
+@derive(Copy, Eq, Show)
+pub struct Span {
+    pub from: u64
+    pub to: u64
+    pub partial: bool
+    pub low: u64
+    pub high: u64
+    pub words: bool
+}
+
+/// One printed value with its place in the file.
+@derive(Eq, Show)
+pub struct Origin {
+    pub path: str
+    pub mark: Mark
+    pub cell: Cell
+    /// The number of entries, if this is a list.
+    pub entries: Option<u64>
+    pub spans: Vec<Span>
+    pub gates: Vec<Span>
+    pub name: str
+}
+
+/// A mistake in a table. The tests rule it out.
+@derive(Eq, Show)
+pub struct BadTable { pub line: str }
+
+/// The entry of a list that a value belongs to: where it starts and ends in the file.
+@derive(Copy, Eq, Show)
+priv struct Place { at: u64, end: u64 }
+
+priv fn number(text: str, place: Place) -> u64 fails { BadTable } {
+    if text == "end" { return place.end }
+    std.text.parse_u64(text) catch { _ => fail BadTable { line: text.clone() } }
+}
+
+/// Two numbers, or one that counts for both.
+priv fn both(text: str, place: Place) -> (u64, u64) fails { BadTable } {
+    let parts = std.text.split(text, "-")
+    let first = number(parts[0], place)?
+    if parts.len() == 1 { return (first, first) }
+    (first, number(parts[1], place)?)
+}
+
+priv fn parse_spans(text: str, place: Place, raw: [u8]) -> Vec<Span> fails { BadTable } {
+    let out: Vec<Span> = []
+    if text.is_empty() { return out }
+    for item in std.text.split(text, ",") {
+        let s = std.text.trim(item)
+        if s == "inuse" {
+            let n = pricolici.nvme.IdentifyNamespace.decode(raw) catch { _ => fail BadTable { line: s } }
+            // A format past the end of the list has no size byte.
+            if n.current_format() is .Some(_) {
+                let at = 130 + n.format_index.to_u64() * 4
+                out.push(Span { from: at, to: at, partial: false, low: 0, high: 0, words: false })
+            }
+            continue
+        }
+        let relative = s.starts_with("+")
+        let words = s.starts_with("w")
+        let body = if relative || words { s[1..s.len()].clone() } else { s.clone() }
+        let halves = std.text.split(body, ".")
+        let range = both(halves[0], place)?
+        let from = range.0
+        let to = range.1
+        if words {
+            from = from * 2
+            to = to * 2 + 1
+        }
+        if relative {
+            from += place.at
+            // `end` is a position in the file already.
+            if !halves[0].ends_with("end") { to += place.at }
+        }
+        // Nothing between the start and the end that the structure declares.
+        if to < from { continue }
+        let bits = if halves.len() > 1 { both(halves[1], place)? } else { (0u64, 0u64) }
+        out.push(Span { from, to, partial: halves.len() > 1, low: bits.0, high: bits.1, words })
+    }
+    out
+}
+
+/// Where the entry `n` of a list is. The structure was decoded before, so its lengths fit.
+priv fn place_of(kind: str, raw: [u8], list: str, n: u64) -> Place fails { BadTable } {
+    let fixed: Option<(u64, u64)> = match list {
+        "formats" => .Some((128u64, 4u64))
+        "sensors_kelvin" => .Some((200u64, 2u64))
+        "attributes" | "thresholds" => .Some((2u64, 12u64))
+        "pages" => .Some((4u64, 1u64))
+        _ => .None
+    }
+    if fixed is .Some(f) { return Place { at: f.0 + n * f.1, end: f.0 + n * f.1 + f.1 - 1 } }
+    if list != "designators" { fail BadTable { line: "$kind: $list" } }
+    let at: u64 = 4
+    for _ in 0..n { at += 4 + raw[at + 3].to_u64() }
+    Place { at, end: at + 3 + raw[at + 3].to_u64() }
+}
+
+/// Follows the printed values and looks each one up. `d` is what `dump_one` made of the same bytes.
+/// `.None` if there is no table for the type.
+pub fn origins(kind: str, raw: [u8], d: Doc) -> Option<Vec<Origin>> fails { BadTable } {
+    let table = table_for(kind, raw) ?? { return .None }
+    let rows: Vec<Vec<str>> = []
+    for line in std.text.split(table, "\n") {
+        let columns: Vec<str> = []
+        for c in std.text.split(line, "|") { columns.push(std.text.trim(c)) }
+        if columns.len() == 4 { rows.push(move columns) }
+    }
+    let whole = Place { at: 0, end: 0 }
+    if kind == "scsi-vpd" && raw.len() >= 4 { whole.end = 3 + std.bytes.load_u16_be(raw, 2).to_u64() }
+    let out: Vec<Origin> = []
+    // For each open level: its path, its path in the table, and its place.
+    let paths: Vec<str> = [""]
+    let forms: Vec<str> = [""]
+    let places: Vec<Place> = [whole]
+    let counts: Vec<u64> = [0]
+    for i in 0..d.entries.len() {
+        let e = d.entries[i].clone()
+        if e.key == "structure" && e.depth == 0 { continue }
+        paths.truncate(e.depth + 1)
+        forms.truncate(e.depth + 1)
+        places.truncate(e.depth + 1)
+        counts.truncate(e.depth + 1)
+        let top = paths.len() - 1
+        let path = if paths[top].is_empty() { e.key.clone() } else { "${paths[top]}.${e.key}" }
+        let form = if forms[top].is_empty() { e.key.clone() } else { "${forms[top]}.${e.key}" }
+        let place = places[top]
+        if e.key.is_empty() {
+            // An entry of a list. Tables with gaps print the slot first.
+            let n = counts[top]
+            if i + 1 < d.entries.len() && d.entries[i + 1].key == "slot" {
+                if d.entries[i + 1].cell is .Num(slot) { n = slot }
+            }
+            path = "${paths[top]}[$n]"
+            form = "${forms[top]}[*]"
+            place = place_of(kind, raw, forms[top], n)?
+            counts[top] += 1
+        }
+        if !(e.shape is .Leaf) {
+            paths.push(path.clone())
+            forms.push(form.clone())
+            places.push(place)
+            counts.push(0)
+        }
+        // A plain object only groups values. A reported one says that the drive has the feature.
+        if e.shape is .Object && !(e.mark is .Reported) { continue }
+        let entries: Option<u64> = .None
+        if e.shape is .List {
+            let n: u64 = 0
+            for j in i + 1..d.entries.len() {
+                if d.entries[j].depth <= e.depth { break }
+                if d.entries[j].depth == e.depth + 1 { n += 1 }
+            }
+            entries = .Some(n)
+        }
+        let found = false
+        for row in rows {
+            if row[0] != form { continue }
+            found = true
+            out.push(Origin {
+                path: path.clone()
+                mark: e.mark
+                cell: if e.shape is .Object { .Text("present") } else { e.cell.clone() }
+                entries
+                spans: parse_spans(row[1], place, raw)?
+                gates: parse_spans(row[2], place, raw)?
+                name: row[3].clone()
+            })
+        }
+        if !found { fail BadTable { line: "$kind: no line for $form" } }
+    }
+    .Some(out)
+}
+
+priv fn some_of(one: str, many: str, a: u64, b: u64) -> str {
+    if a == b { "$one $a" } else { "$many $a-$b" }
+}
+
+priv fn bytes_text(s: Span) -> str {
+    if s.words { some_of("word", "words", s.from / 2, s.to / 2) } else { some_of("byte", "bytes", s.from, s.to) }
+}
+
+priv fn bits_text(s: Span) -> str { some_of("bit", "bits", s.low, s.high) }
+
+/// For example `word 128 bit 1` or `bytes 4-23`.
+priv fn place_text(s: Span) -> str {
+    if s.partial { "${bytes_text(s)} ${bits_text(s)}" } else { bytes_text(s) }
+}
+
+/// The bytes as they stand in the file; for ATA words, their values as in the standard (`8123h`).
+priv fn raw_at(s: Span, raw: [u8]) -> str {
+    let parts: Vec<str> = []
+    let at = s.from
+    while at <= s.to && at < raw.len() {
+        if s.words {
+            parts.push("${std.enc.hex_str([raw[at + 1], raw[at]])}h")
+            at += 2
+        } else {
+            parts.push(std.enc.hex_str([raw[at]]))
+            at += 1
+        }
+    }
+    std.text.join(parts, " ")
+}
+
+priv fn value_text(o: Origin) -> str {
+    if o.entries is .Some(n) { return "$n entries" }
+    match o.mark {
+        .Plain | .Reported => cell_text(o.cell)
+        .NotReported => "(not reported)"
+        .Unsupported => "(unsupported)"
+    }
+}
+
+priv fn reference(kind: str, raw: [u8]) -> str {
+    let table = table_for(kind, raw) ?? { return "" }
+    std.text.split(table, "\n")[0].clone()
+}
+
+/// Two lines for each value: the value, then its name, place and bytes.
+pub fn explain_text(kind: str, raw: [u8], list: Vec<Origin>) -> str {
+    let out = "structure: $kind\nreference: ${reference(kind, raw)}\n\n"
+    for o in list {
+        out.push("${o.path}: ${value_text(o)}\n    ${o.name}")
+        for s in o.spans {
+            out.push("; ${bytes_text(s)} = ${raw_at(s, raw)}")
+            if s.partial { out.push(" ${bits_text(s)}") }
+        }
+        if !o.gates.is_empty() {
+            let parts: Vec<str> = []
+            for g in o.gates { parts.push(place_text(g)) }
+            out.push("; depends on ${std.text.join(parts, ", ")}")
+        }
+        out.push("\n")
+    }
+    out
+}
+
+priv fn span_list(mut d: Doc, key: str, list: Vec<Span>, raw: [u8], with_raw: bool) {
+    d.list(key)
+    for s in list {
+        d.open("")
+        d.num("first_byte", s.from)
+        d.num("last_byte", s.to)
+        if s.partial {
+            d.num("first_bit", s.low)
+            d.num("last_bit", s.high)
+        }
+        d.text("place", place_text(s))
+        if with_raw { d.text("raw", std.enc.hex_str(raw[s.from..s.to + 1])) }
+        d.close()
+    }
+    d.close()
+}
+
+pub fn explain_doc(kind: str, raw: [u8], list: Vec<Origin>) -> Doc {
+    let d = Doc.new()
+    d.text("structure", kind)
+    d.text("reference", reference(kind, raw))
+    d.list("fields")
+    for o in list {
+        d.open("")
+        d.text("field", o.path)
+        if o.entries is .Some(n) { d.num("entries", n) } else { d.add("value", o.mark, .Leaf, o.cell.clone()) }
+        d.text("name", o.name)
+        span_list(mut d, "from", o.spans, raw, true)
+        span_list(mut d, "depends_on", o.gates, raw, false)
+        d.close()
+    }
+    d.close()
+    d
+}

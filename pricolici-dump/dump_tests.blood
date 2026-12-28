@@ -1,6 +1,6 @@
 namespace pricolici_dump
 
-priv const TYPES: [str; 12] = ["nvme-id-ctrl", "nvme-id-ns", "nvme-smart", "nvme-sanitize", "nvme-completion", "ata-identify", "ata-smart", "ata-thresholds", "scsi-inquiry", "scsi-vpd", "scsi-capacity", "scsi-sense"]
+priv const TYPES: [str; 13] = ["nvme-id-ctrl", "nvme-id-ns", "nvme-smart", "nvme-sanitize", "nvme-completion", "ata-identify", "ata-smart", "ata-thresholds", "scsi-inquiry", "scsi-vpd", "scsi-capacity", "scsi-sense", "scsi-sense-ata"]
 
 priv fn noise(seed: u64, n: u64) -> Vec<u8> {
     let out: Vec<u8> = []
@@ -8,7 +8,8 @@ priv fn noise(seed: u64, n: u64) -> Vec<u8> {
     for _ in 0..n {
         state = state.wrapping_add(0x9e37_79b9_7f4a_7c15)
         let z = (state ^ (state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9)
-        out.push(((z ^ (z >> 27)) >> 56).to_u8())
+        let y = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb)
+        out.push(((y ^ (y >> 31)) & 0xff).to_u8())
     }
     out
 }
@@ -54,11 +55,12 @@ test "every type renders arbitrary bytes as valid JSON, or fails" {
         sense[0] = 0x70 + t.pick(4).to_u8()
         let good = true
         for kind in TYPES {
-            let input: [u8] = if kind == "scsi-vpd" { vpd } else if kind == "scsi-sense" { sense } else { raw }
+            let input: [u8] = if kind == "scsi-vpd" { vpd } else if kind.starts_with("scsi-sense") { sense } else { raw }
             let made: Option<Doc> = try dump_one(kind, input)
             if made is .Some(d) {
                 if !is_json(d.to_json()) { good = false }
                 let _ = d.to_text()
+                if (try origins(kind, input, d)) is .Err(_) { good = false }
             } else if input.len() == 4096 && kind != "scsi-inquiry" { good = false }
         }
         good
@@ -83,6 +85,25 @@ test "facts render as valid JSON" {
     }
 }
 
+test "compare names what only one side has" {
+    let page: Vec<u8> = [0, 0x80, 0, 1, 'A']
+    let other: Vec<u8> = [0, 0x80, 0, 1, 'B']
+    let capacity = Part { kind: "scsi-capacity", raw: noise(8, 32) }
+    let old: Vec<Part> = [Part { kind: "scsi-vpd", raw: page }, capacity]
+    let new: Vec<Part> = [Part { kind: "scsi-vpd", raw: other }]
+    let d = dump_compare(old, new)?
+    assert is_json(d.to_json())
+    assert d.to_text() == "structure: compare\ndifferences:\n  -\n    topic: serial\n    source: scsi_unit_serial\n    before: A\n    after: B\nnot_compared:\n  - scsi-capacity: only before\n"
+}
+
+test "sample states what it assumes" {
+    provide { std.sys.SystemFs } {
+        let text = run(["sample", "1000", "1000"])?
+        assert text.contains("one_in: 20\nfewer_than_blocks: 1\nassumes: ") && text.contains("leaves_out: spare area")
+        assert is_json(run(["--json", "sample", "1000", "10", "100"])?)
+    }
+}
+
 test "device and kernel paths are recognised" {
     for path in ["/dev", "/dev/sda", "/dev/nvme0n1", "/dev/disk/by-id/x", "/proc/1/mem", "/sys/class"] {
         assert is_live_path(path)
@@ -94,7 +115,7 @@ test "device and kernel paths are recognised" {
 
 test "command line errors" {
     provide { std.sys.SystemFs } {
-        for line in ["ata-identify", "--nope x y", "facts nofile", "ata-identify a b"] {
+        for line in ["ata-identify", "--nope x y", "facts nofile", "ata-identify a b", "compare a=b", "compare -- a=b", "compare a=b --", "sample 5", "sample 5 6", "sample 5 x", "sample 5 5 1", "sample 9 9 9 9", "--explain sample 5 5"] {
             let .Err(f) = (try run(std.text.split(line, " "))) else { return assert false }
             assert f.usage
         }
