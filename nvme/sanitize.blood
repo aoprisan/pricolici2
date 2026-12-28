@@ -35,6 +35,19 @@ pub enum SanitizePhase {
     Unknown(u8)
 }
 
+/// What the most recent Sanitize command asked for. Base 2.4, Figure 451, SANACT.
+@derive(Copy, Eq, Show)
+pub enum SanitizeMethod {
+    /// 010b
+    BlockErase
+    /// 011b
+    Overwrite
+    /// 100b
+    CryptoErase
+    /// 000b, which a controller that never ran one sends, and the values that start no sanitize.
+    Unknown(u8)
+}
+
 /// Sanitize Status log page (LID 81h). Base 2.4, Figure 312.
 /// Estimated times are in seconds. FFFFFFFFh means not reported, and zero is a real value.
 @derive(Eq, Show)
@@ -62,6 +75,8 @@ pub struct SanitizeStatus {
     pub purged: bool
     /// Bytes 07:04 (SCDW10): Command Dword 10 of the Sanitize command that ran.
     pub command_dword_10: u32
+    /// Bits 02:00 (SANACT) of that dword: the method. Base 2.4, Figure 451.
+    pub method: SanitizeMethod
     /// Bytes 11:08 (ETO), for 16 passes.
     pub overwrite_seconds: pricolici.Reported<u32>
     /// Bytes 15:12 (ETBE).
@@ -124,6 +139,12 @@ pub fn SanitizeStatus.decode(raw: [u8]) -> SanitizeStatus fails { pricolici.Deco
         namespace_data_erased: pricolici.has_bit(s, 10)
         purged: pricolici.has_bit(s, 11)
         command_dword_10: std.bytes.load_u32_le(raw, 4)
+        method: match raw[4] & 7 {
+            2 => .BlockErase
+            3 => .Overwrite
+            4 => .CryptoErase
+            n => .Unknown(n)
+        }
         overwrite_seconds: estimate(raw, 8)
         block_erase_seconds: estimate(raw, 12)
         crypto_erase_seconds: estimate(raw, 16)

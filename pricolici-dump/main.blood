@@ -2,6 +2,7 @@ namespace pricolici_dump
 
 priv const USAGE: str = "usage: pricolici-dump [--json] TYPE FILE
        pricolici-dump [--json] facts TYPE=FILE...
+       pricolici-dump [--json] compare TYPE=FILE... -- TYPE=FILE...
 
 Decodes a saved binary file and prints it as text, or as JSON with --json.
 It never opens a device.
@@ -21,9 +22,12 @@ TYPE is one of:
   scsi-sense       sense data, fixed or descriptor format
   scsi-sense-ata   the same, of an ATA PASS-THROUGH command
 
-facts puts together what several files of the same drive say. It does not
-take nvme-completion or sense data, and needs ata-smart and ata-thresholds
-together.
+facts puts together what several files of the same drive say, and lists
+where they contradict each other. compare lists what changed from the
+files before -- to those after it. Both do not take nvme-completion or
+sense data, and need ata-smart and ata-thresholds together.
+
+Neither shows whether data was erased.
 "
 
 /// Larger than any structure this program knows.
@@ -127,7 +131,7 @@ priv fn add_part(mut f: pricolici.DriveFacts, kind: str, raw: [u8]) fails { pric
     }
 }
 
-pub fn dump_parts(parts: Vec<Part>) -> Doc fails { pricolici.DecodeError, Fault } {
+priv fn collect(parts: Vec<Part>) -> pricolici.DriveFacts fails { pricolici.DecodeError, Fault } {
     let f = pricolici.DriveFacts.new()
     let data: Option<pricolici.ata.SmartData> = .None
     let limits: Option<pricolici.ata.SmartThresholds> = .None
@@ -143,10 +147,49 @@ pub fn dump_parts(parts: Vec<Part>) -> Doc fails { pricolici.DecodeError, Fault 
         (.None, .None) => {}
         _ => fail Fault { msg: "ata-smart and ata-thresholds are needed together", usage: true }
     }
+    f
+}
+
+pub fn dump_parts(parts: Vec<Part>) -> Doc fails { pricolici.DecodeError, Fault } {
     let d = Doc.new()
     d.text("structure", "facts")
-    dump_facts(mut d, f)
+    dump_facts(mut d, collect(parts)?)
     d
+}
+
+/// The type, with the page code for a VPD page.
+priv fn part_name(p: Part) -> str {
+    if p.kind == "scsi-vpd" && p.raw.len() > 1 { "scsi-vpd ${hex(p.raw[1].to_u64(), 2)}" } else { p.kind.clone() }
+}
+
+priv fn only_in(mut out: Vec<str>, side: str, these: Vec<Part>, others: Vec<Part>) {
+    for p in these {
+        let name = part_name(p)
+        let found = false
+        for q in others { if part_name(q) == name { found = true } }
+        if !found { out.push("$name: only $side") }
+    }
+}
+
+pub fn dump_compare(before: Vec<Part>, after: Vec<Part>) -> Doc fails { pricolici.DecodeError, Fault } {
+    let one_sided: Vec<str> = []
+    only_in(mut one_sided, "before", before, after)
+    only_in(mut one_sided, "after", after, before)
+    let d = Doc.new()
+    d.text("structure", "compare")
+    dump_differences(mut d, collect(before)?, collect(after)?, one_sided)
+    d
+}
+
+priv fn read_parts(pairs: [str]) -> Vec<Part> needs { std.sys.Fs } fails { Fault } {
+    let parts: Vec<Part> = []
+    for text in pairs {
+        let pair = std.text.split_once(text, "=") catch {
+            NotFound => fail Fault { msg: "expected TYPE=FILE, got $text", usage: true }
+        }
+        parts.push(Part { kind: pair.before.clone(), raw: read_saved(pair.after)? })
+    }
+    parts
 }
 
 /// Runs one command line and returns what to print.
@@ -155,21 +198,27 @@ pub fn run(args: Vec<str>) -> str needs { std.sys.Fs } fails { Fault } {
     let rest: Vec<str> = []
     for a in args {
         if a == "--help" || a == "-h" { return USAGE }
-        if a == "--json" { json = true } else if a.starts_with("-") {
+        if a == "--json" { json = true } else if a.starts_with("-") && a != "--" {
             fail Fault { msg: "unknown option: $a", usage: true }
         } else { rest.push(a.clone()) }
     }
     if rest.len() < 2 { fail Fault { msg: "a type and a file are needed", usage: true } }
     let doc = Doc.new()
     if rest[0] == "facts" {
-        let parts: Vec<Part> = []
-        for i in 1..rest.len() {
-            let pair = std.text.split_once(rest[i], "=") catch {
-                NotFound => fail Fault { msg: "expected TYPE=FILE, got ${rest[i]}", usage: true }
-            }
-            parts.push(Part { kind: pair.before.clone(), raw: read_saved(pair.after)? })
-        }
+        let parts = read_parts(rest[1..rest.len()])?
         doc = dump_parts(parts) catch {
+            Fault { msg, usage } => fail Fault { msg, usage }
+            e => fail fault(explain(e))
+        }
+    } else if rest[0] == "compare" {
+        let split: u64 = 0
+        for i in 0..rest.len() { if rest[i] == "--" && split == 0 { split = i } }
+        if split < 2 || split + 1 >= rest.len() {
+            fail Fault { msg: "compare needs files, then --, then files", usage: true }
+        }
+        let before = read_parts(rest[1..split])?
+        let after = read_parts(rest[split + 1..rest.len()])?
+        doc = dump_compare(before, after) catch {
             Fault { msg, usage } => fail Fault { msg, usage }
             e => fail fault(explain(e))
         }

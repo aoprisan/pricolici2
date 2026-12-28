@@ -21,7 +21,7 @@ repository needs exactly version 0.0.25.
 | `pricolici.nvme` | Identify Controller, Identify Namespace, SMART / Health log, Sanitize Status log, completion status |
 | `pricolici.ata` | IDENTIFY DEVICE, SMART attributes and thresholds |
 | `pricolici.scsi` | standard INQUIRY, VPD pages 00h, 80h, 83h and B1h, READ CAPACITY(16), fixed and descriptor sense data with the ATA registers |
-| `pricolici` | `DriveFacts`: what all of these say about one drive, each value with its source |
+| `pricolici` | `DriveFacts`: what all of these say about one drive, each value with its source; where these claims contradict each other; what changed between two looks |
 
 ```blood
 let id = pricolici.ata.IdentifyDevice.decode(raw)?
@@ -58,6 +58,15 @@ blood build pricolici_dump.main -o pricolici-dump.out
 ./pricolici-dump.out ata-identify identify.bin
 ./pricolici-dump.out --json facts nvme-id-ctrl=ctrl.bin nvme-id-ns=ns.bin nvme-smart=smart.bin
 ```
+
+`facts` also lists contradictions, such as a serial number that differs between the drive and its USB adapter.
+`compare` lists what changed between two sets of files:
+
+```sh
+./pricolici-dump.out compare ata-identify=before.bin -- ata-identify=after.bin
+```
+
+Neither says whether data was erased.
 
 It prints text, or one line of JSON. `--help` lists the types. In JSON:
 

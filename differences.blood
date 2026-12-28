@@ -1,0 +1,158 @@
+namespace pricolici
+
+@derive(Copy, Eq, Show)
+pub enum Topic {
+    Model
+    Serial
+    Firmware
+    Identifier
+    Capacity
+    NamespaceCapacity
+    TotalCapacity
+    LogicalBlock
+    Media
+    Lock
+    EraseSupport
+    LastSanitize
+    LastSanitizeMethod
+    CriticalWarning
+    MediaErrors
+    /// IDs of the ATA SMART attributes that fail now or failed in the past.
+    SmartAttributes
+    /// Power-on hours went down. Hours that go up are normal and left out.
+    PowerOnHours
+}
+
+/// One thing that the same kind of structure says differently in two sets of facts.
+@derive(Eq, Show)
+pub struct Difference {
+    pub topic: Topic
+    pub source: Source
+    pub before: str
+    pub after: str
+}
+
+priv fn say<T>(r: Reported<T>, show: fn(T) -> str) -> str {
+    match r {
+        .Value(v) => show(v)
+        .NotReported => "not reported"
+        .Unsupported => "unsupported"
+    }
+}
+
+/// What one source says about a topic, or `.None` if it says nothing.
+priv fn said<T>(list: Vec<Fact<T>>, source: Source, show: fn(T) -> str) -> Option<str> {
+    let parts: Vec<str> = []
+    for f in list { if f.source == source { parts.push(say(f.value, show)) } }
+    if parts.is_empty() { .None } else { .Some(std.text.join(parts, ", ")) }
+}
+
+priv fn note(mut out: Vec<Difference>, topic: Topic, source: Source, before: Option<str>, after: Option<str>) {
+    // A structure that is missing on one side is not a difference of the drive.
+    let .Some(a) = before else { return }
+    let .Some(b) = after else { return }
+    if a != b { out.push(Difference { topic, source, before: a.clone(), after: b.clone() }) }
+}
+
+priv fn differ<T>(mut out: Vec<Difference>, topic: Topic, before: Vec<Fact<T>>, after: Vec<Fact<T>>, show: fn(T) -> str) {
+    let seen: Vec<Source> = []
+    for f in before {
+        if seen.contains(f.source) { continue }
+        seen.push(f.source)
+        note(mut out, topic, f.source, said(before, f.source, show), said(after, f.source, show))
+    }
+}
+
+priv fn say_identifier(i: Identifier) -> str {
+    let kind: str = match i.kind {
+        .Nguid => "NGUID"
+        .Eui64 => "EUI-64"
+        .Naa => "NAA"
+    }
+    "$kind ${std.enc.hex_str(i.bytes)}"
+}
+
+priv fn say_lock(l: LockState) -> str {
+    "enabled: ${on_off(l.enabled)}, locked: ${on_off(l.locked)}, frozen: ${on_off(l.frozen)}, count expired: ${on_off(l.count_expired)}"
+}
+
+priv fn say_state(s: nvme.SanitizeState) -> str {
+    match s {
+        .NeverStarted => "never started"
+        .Completed => "completed"
+        .InProgress => "in progress"
+        .Failed => "failed"
+        .CompletedUnexpectedDeallocation => "completed, with a deallocation that was not asked for"
+        .Unknown(n) => "reserved value $n"
+    }
+}
+
+priv fn say_support(s: Support) -> str {
+    match s {
+        .Supported => "supported"
+        .Unsupported => "unsupported"
+        .NotReported => "not reported"
+    }
+}
+
+/// The topic of a health value that is worth comparing, and the value as text.
+priv fn say_health(h: Health) -> Option<(Topic, str)> {
+    match h {
+        .CriticalWarning(b) => .Some((Topic.CriticalWarning, "0x${std.enc.hex_str([b])}"))
+        .MediaErrors(n) => .Some((Topic.MediaErrors, "$n"))
+        .SmartAttributes { failing_now, failed_in_past, .. } => .Some((Topic.SmartAttributes, "failing now: ${say_ids(failing_now)}; failed in the past: ${say_ids(failed_in_past)}"))
+        _ => .None
+    }
+}
+
+priv fn say_ids(ids: Vec<u8>) -> str {
+    if ids.is_empty() { return "none" }
+    let parts: Vec<str> = []
+    for id in ids { parts.push("$id") }
+    std.text.join(parts, " ")
+}
+
+/// What changed between two looks at a drive, for example before and after an erase. Only structures that
+/// both sides have are compared, source by source.
+///
+/// Different serial numbers or identifiers may mean that these are two drives. Nothing here shows
+/// that data was erased.
+pub fn DriveFacts.differences(before: DriveFacts, after: DriveFacts) -> Vec<Difference> {
+    let out: Vec<Difference> = []
+    differ(mut out, .Model, before.model, after.model, { t => say_text(t) })
+    differ(mut out, .Serial, before.serial, after.serial, { t => say_text(t) })
+    differ(mut out, .Firmware, before.firmware, after.firmware, { t => say_text(t) })
+    differ(mut out, .Identifier, before.identifiers, after.identifiers, { i => say_identifier(i) })
+    differ(mut out, .Capacity, before.capacity_bytes, after.capacity_bytes, { n => "$n bytes" })
+    differ(mut out, .NamespaceCapacity, before.namespace_capacity_bytes, after.namespace_capacity_bytes, { n => "$n bytes" })
+    differ(mut out, .TotalCapacity, before.total_nvm_bytes, after.total_nvm_bytes, { n => "$n bytes" })
+    differ(mut out, .LogicalBlock, before.logical_block_bytes, after.logical_block_bytes, { n => "$n bytes" })
+    differ(mut out, .Media, before.media, after.media, { m => say_media(m) })
+    differ(mut out, .Lock, before.lock, after.lock, { l => say_lock(l) })
+    differ(mut out, .LastSanitize, before.last_sanitize, after.last_sanitize, { s => say_state(s) })
+    differ(mut out, .LastSanitizeMethod, before.last_sanitize_method, after.last_sanitize_method, { m => say_method(m) })
+    for a in before.erase {
+        for b in after.erase {
+            if a.method == b.method && a.source == b.source && a.support != b.support {
+                let name = say_method(a.method)
+                out.push(Difference { topic: .EraseSupport, source: a.source, before: "$name: ${say_support(a.support)}", after: "$name: ${say_support(b.support)}" })
+            }
+        }
+    }
+    for a in before.health {
+        let .Value(x) = a.value else { continue }
+        for b in after.health {
+            if a.source != b.source { continue }
+            let .Value(y) = b.value else { continue }
+            if x is .PowerOnHours(old) && y is .PowerOnHours(new) && larger(old, new) {
+                out.push(Difference { topic: .PowerOnHours, source: a.source, before: "$old", after: "$new" })
+            }
+            let .Some(p) = say_health(x) else { continue }
+            let .Some(q) = say_health(y) else { continue }
+            if p.0 == q.0 && p.1 != q.1 {
+                out.push(Difference { topic: p.0, source: a.source, before: p.1.clone(), after: q.1.clone() })
+            }
+        }
+    }
+    out
+}

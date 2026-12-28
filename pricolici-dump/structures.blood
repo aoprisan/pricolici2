@@ -140,6 +140,7 @@ pub fn dump_nvme_sanitize(mut d: Doc, s: pricolici.nvme.SanitizeStatus) {
     d.flag("namespace_data_erased", s.namespace_data_erased)
     d.flag("purged", s.purged)
     d.text("command_dword_10", hex(s.command_dword_10.to_u64(), 8))
+    d.text("method", tag("${s.method}"))
     d.reported("overwrite_seconds", s.overwrite_seconds, { n => .Num(n.to_u64()) })
     d.reported("block_erase_seconds", s.block_erase_seconds, { n => .Num(n.to_u64()) })
     d.reported("crypto_erase_seconds", s.crypto_erase_seconds, { n => .Num(n.to_u64()) })
@@ -200,6 +201,7 @@ pub fn dump_ata_identify(mut d: Doc, i: pricolici.ata.IdentifyDevice) {
         .NotReported => d.missing("security", .NotReported)
         .Unsupported => d.missing("security", .Unsupported)
     }
+    d.text("security_feature", tag("${i.security_feature}"))
     match i.sanitize {
         .Value(s) => {
             d.open_reported("sanitize")
@@ -378,6 +380,7 @@ pub fn dump_facts(mut d: Doc, f: pricolici.DriveFacts) {
     facts(mut d, "firmware", f.firmware, { t => raw_text(t) })
     facts(mut d, "identifiers", f.identifiers, { i => .Text("${tag("${i.kind}")}:${std.enc.hex_str(i.bytes)}") })
     facts(mut d, "capacity_bytes", f.capacity_bytes, { n => .Big("$n") })
+    facts(mut d, "namespace_capacity_bytes", f.namespace_capacity_bytes, { n => .Big("$n") })
     facts(mut d, "total_nvm_bytes", f.total_nvm_bytes, { n => .Big("$n") })
     facts(mut d, "logical_block_bytes", f.logical_block_bytes, { n => .Big("$n") })
     facts(mut d, "media", f.media, { m =>
@@ -424,7 +427,41 @@ pub fn dump_facts(mut d: Doc, f: pricolici.DriveFacts) {
     }
     d.close()
     facts(mut d, "last_sanitize", f.last_sanitize, { s => .Text(tag("$s")) })
+    facts(mut d, "last_sanitize_method", f.last_sanitize_method, { m => .Text(tag("$m")) })
     facts(mut d, "checksum_valid", f.checksum_valid, { b => yes_no(b) })
+    d.list("conflicts")
+    for c in f.conflicts() {
+        d.open("")
+        d.text("rule", tag("${c.rule}"))
+        dump_claim(mut d, "left", c.left)
+        dump_claim(mut d, "right", c.right)
+        d.close()
+    }
+    d.close()
+}
+
+priv fn dump_claim(mut d: Doc, key: str, c: pricolici.Claim) {
+    d.open(key)
+    d.text("source", tag("${c.source}"))
+    d.text("says", c.says)
+    d.close()
+}
+
+/// What changed between two sets of structures. `one_sided` names those that only one side has.
+pub fn dump_differences(mut d: Doc, before: pricolici.DriveFacts, after: pricolici.DriveFacts, one_sided: Vec<str>) {
+    d.list("differences")
+    for x in before.differences(after) {
+        d.open("")
+        d.text("topic", tag("${x.topic}"))
+        d.text("source", tag("${x.source}"))
+        d.text("before", x.before)
+        d.text("after", x.after)
+        d.close()
+    }
+    d.close()
+    d.list("not_compared")
+    for name in one_sided { d.text("", name) }
+    d.close()
 }
 
 priv fn dump_ids(mut d: Doc, key: str, ids: Vec<u8>) {

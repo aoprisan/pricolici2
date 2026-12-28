@@ -22,12 +22,16 @@ scsi/inquiry.blood       pricolici.scsi: Inquiry and the VPD pages
 scsi/capacity.blood      pricolici.scsi: Capacity16
 scsi/sense.blood         pricolici.scsi: Sense, AtaRegisters
 facts.blood              pricolici: DriveFacts
+conflicts.blood          pricolici: DriveFacts.conflicts
+differences.blood        pricolici: DriveFacts.differences
 pricolici-dump/          separate member: the command line program
 *_tests.blood            tests; the fixture reader is fixture_tests.blood
 fixtures/                text fixtures
+tools/emulated/          comparison with the reference tools on emulated drives
 ```
 
-`facts.blood` is the only library file that uses more than one protocol namespace.
+`facts.blood`, `conflicts.blood` and `differences.blood` are the only library files that use more than one
+protocol namespace.
 
 ## Decoding
 
@@ -58,6 +62,17 @@ f.add_scsi_capacity(cap)
 Each topic is a list with one `Fact` for every structure that covers it: a `Reported<T>` and its `Source`.
 So a USB bridge and the drive behind it can disagree in plain sight. An empty list means that no structure
 given so far covers the topic. There is no verdict, no preferred source and no recommended erase method.
+
+`f.conflicts()` lists where these claims contradict each other. Each conflict has a `Rule`, whose doc comment
+gives the clause that it comes from, and two claims. It is not a verdict:
+
+- A conflict often has a harmless cause. A USB bridge may give its own name, and firmware makers get fields wrong.
+- No conflict proves nothing. A drive can be wrong and consistent.
+- A value that is not reported, or a blank text, never conflicts.
+
+`before.differences(after)` lists what changed between two looks at a drive. It compares a structure
+only if both sides have it. A changed serial number may mean that these are two drives. Neither function says
+whether data was erased.
 
 ## pricolici-dump
 

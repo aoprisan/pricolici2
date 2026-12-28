@@ -83,6 +83,17 @@ test "facts render as valid JSON" {
     }
 }
 
+test "compare names what only one side has" {
+    let page: Vec<u8> = [0, 0x80, 0, 1, 'A']
+    let other: Vec<u8> = [0, 0x80, 0, 1, 'B']
+    let capacity = Part { kind: "scsi-capacity", raw: noise(8, 32) }
+    let old: Vec<Part> = [Part { kind: "scsi-vpd", raw: page }, capacity]
+    let new: Vec<Part> = [Part { kind: "scsi-vpd", raw: other }]
+    let d = dump_compare(old, new)?
+    assert is_json(d.to_json())
+    assert d.to_text() == "structure: compare\ndifferences:\n  -\n    topic: serial\n    source: scsi_unit_serial\n    before: A\n    after: B\nnot_compared:\n  - scsi-capacity: only before\n"
+}
+
 test "device and kernel paths are recognised" {
     for path in ["/dev", "/dev/sda", "/dev/nvme0n1", "/dev/disk/by-id/x", "/proc/1/mem", "/sys/class"] {
         assert is_live_path(path)
@@ -94,7 +105,7 @@ test "device and kernel paths are recognised" {
 
 test "command line errors" {
     provide { std.sys.SystemFs } {
-        for line in ["ata-identify", "--nope x y", "facts nofile", "ata-identify a b"] {
+        for line in ["ata-identify", "--nope x y", "facts nofile", "ata-identify a b", "compare a=b", "compare -- a=b", "compare a=b --"] {
             let .Err(f) = (try run(std.text.split(line, " "))) else { return assert false }
             assert f.usage
         }

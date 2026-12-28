@@ -122,6 +122,8 @@ pub struct DriveFacts {
     pub identifiers: Vec<Fact<Identifier>>
     /// Addressable size in bytes, of one namespace or logical unit.
     pub capacity_bytes: Vec<Fact<Counter128>>
+    /// NVMe Namespace Capacity (NCAP) in bytes: the most of a namespace that can be in use at once.
+    pub namespace_capacity_bytes: Vec<Fact<Counter128>>
     /// NVMe Total NVM Capacity in bytes, of all namespaces and unallocated space.
     pub total_nvm_bytes: Vec<Fact<Counter128>>
     pub logical_block_bytes: Vec<Fact<u64>>
@@ -131,8 +133,12 @@ pub struct DriveFacts {
     pub erase: Vec<EraseCapability>
     /// The state of the last NVMe sanitize operation.
     pub last_sanitize: Vec<Fact<nvme.SanitizeState>>
+    /// The method of the last NVMe sanitize operation, if there was one.
+    pub last_sanitize_method: Vec<Fact<EraseMethod>>
     /// Whether the checksum of an ATA structure is right. If not, distrust its other facts.
     pub checksum_valid: Vec<Fact<bool>>
+    /// Contradictions inside a single structure. `DriveFacts.conflicts` gives these and the others.
+    pub within: Vec<Conflict>
 }
 
 pub fn DriveFacts.new() -> DriveFacts {
@@ -142,6 +148,7 @@ pub fn DriveFacts.new() -> DriveFacts {
         firmware: []
         identifiers: []
         capacity_bytes: []
+        namespace_capacity_bytes: []
         total_nvm_bytes: []
         logical_block_bytes: []
         media: []
@@ -149,7 +156,9 @@ pub fn DriveFacts.new() -> DriveFacts {
         lock: []
         erase: []
         last_sanitize: []
+        last_sanitize_method: []
         checksum_valid: []
+        within: []
     }
 }
 
@@ -206,6 +215,12 @@ pub fn DriveFacts.add_nvme_namespace(mut f: DriveFacts, n: nvme.IdentifyNamespac
     f.capacity_bytes.push(from_option(n.size_bytes(), source))
     let block: Option<u64> = .None
     if n.current_format() is .Some(l) { block = l.data_bytes() }
+    let room: Option<Counter128> = .None
+    if block is .Some(size) {
+        let wide = std.u64.mul_wide(n.capacity_blocks, size)
+        room = .Some(Counter128 { lo: wide.lo, hi: wide.hi })
+    }
+    f.namespace_capacity_bytes.push(from_option(room, source))
     f.logical_block_bytes.push(from_option(block, source))
 }
 
@@ -217,10 +232,21 @@ pub fn DriveFacts.add_nvme_smart(mut f: DriveFacts, s: nvme.SmartLog) {
     f.health.push(known(Health.TemperatureKelvin(s.temperature), source))
     f.health.push(known(Health.MediaErrors(s.media_errors), source))
     f.health.push(known(Health.PowerOnHours(s.power_on_hours), source))
+    f.within.append_move(nvme_smart_conflicts(s))
 }
 
 pub fn DriveFacts.add_nvme_sanitize(mut f: DriveFacts, s: nvme.SanitizeStatus) {
-    f.last_sanitize.push(known(s.state, .NvmeSanitizeStatus))
+    let source: Source = .NvmeSanitizeStatus
+    f.last_sanitize.push(known(s.state, source))
+    if !(s.state is .NeverStarted) {
+        f.last_sanitize_method.push(match s.method {
+            .BlockErase => known(EraseMethod.NvmeSanitizeBlockErase, source)
+            .Overwrite => known(EraseMethod.NvmeSanitizeOverwrite, source)
+            .CryptoErase => known(EraseMethod.NvmeSanitizeCryptoErase, source)
+            .Unknown(_) => Fact { value: .NotReported, source }
+        })
+    }
+    f.within.append_move(nvme_sanitize_conflicts(s))
 }
 
 /// Only the identity and the checksum are taken from IDENTIFY PACKET DEVICE data, and from an
@@ -236,6 +262,7 @@ pub fn DriveFacts.add_ata_identify(mut f: DriveFacts, d: ata.IdentifyDevice) {
         .NotReported { .. } => Fact { value: .NotReported, source }
     })
     if d.kind is .Atapi || d.incomplete { return }
+    f.within.append_move(ata_identify_conflicts(d))
     let wwn: Reported<Vec<u8>> = match d.world_wide_name {
         .Value(n) => {
             let bytes: Vec<u8> = []

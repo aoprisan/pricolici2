@@ -139,6 +139,8 @@ pub struct IdentifyDevice {
     /// Words 128, 89 and 90. Unsupported if word 128 bit 0 is clear and word 83 is
     /// valid.
     pub security: pricolici.Reported<Security>
+    /// Words 82 and 85, bit 1: a second copy of the "supported" and "enabled" bits of word 128.
+    pub security_feature: Feature
     /// Word 59. Unsupported if bit 12 is clear and word 83 is valid.
     pub sanitize: pricolici.Reported<SanitizeSupport>
     /// SMART: words 82 and 85, bit 0.
@@ -272,6 +274,7 @@ pub fn IdentifyDevice.decode(raw: [u8]) -> IdentifyDevice fails { pricolici.Deco
             n => .Unknown(n)
         }
         security: security(raw)
+        security_feature: two_bits(supported_valid, bit(w82, 1), enabled_valid, bit(w85, 1))
         sanitize: sanitize(word(raw, 59), supported_valid)
         smart: two_bits(supported_valid, bit(w82, 0), enabled_valid, bit(w85, 0))
         host_protected_area: two_bits(supported_valid, bit(w82, 10), enabled_valid, bit(w85, 10))

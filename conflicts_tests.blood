@@ -1,0 +1,317 @@
+namespace pricolici
+
+priv fn put(mut raw: Vec<u8>, at: u64, bytes: [u8]) {
+    for i in 0..bytes.len() { raw[at + i] = bytes[i] }
+}
+
+/// ATA strings have the two bytes of each word swapped.
+priv fn put_swapped(mut raw: Vec<u8>, at: u64, text: str, size: u64) {
+    let bytes = std.bytes.of_str(text)
+    for i in 0..size { raw[at + (i ^ 1)] = if i < bytes.len() { bytes[i] } else { ' ' } }
+}
+
+/// IDENTIFY data of a consistent drive: 1,000,000 sectors, security supported.
+priv fn plain_ata() -> Vec<u8> {
+    let raw: Vec<u8> = Vec.filled(512, 0)
+    put_swapped(mut raw, 20, "SER-1", 20)
+    put_swapped(mut raw, 46, "FW123456", 8)
+    put_swapped(mut raw, 54, "MAKER MODEL 1234567890", 40)
+    raw[99] = 0x02
+    put(mut raw, 120, [0x40, 0x42, 0x0f, 0])
+    put(mut raw, 164, [0x02, 0, 0, 0x44])
+    put(mut raw, 170, [0, 0, 0, 0x04, 0, 0x40])
+    put(mut raw, 200, [0x40, 0x42, 0x0f, 0, 0, 0, 0, 0])
+    put(mut raw, 256, [0x01, 0])
+    raw
+}
+
+priv fn ata_rules(raw: [u8]) -> Vec<Rule> fails { DecodeError } {
+    let f = DriveFacts.new()
+    f.add_ata_identify(ata.IdentifyDevice.decode(raw)?)
+    rules(f)
+}
+
+priv fn rules(f: DriveFacts) -> Vec<Rule> {
+    let out: Vec<Rule> = []
+    for c in f.conflicts() { out.push(c.rule) }
+    out
+}
+
+test "conflicts within ATA IDENTIFY data" {
+    let raw = plain_ata()
+    let d = ata.IdentifyDevice.decode(raw)?
+    assert d.sectors_28 == .Value(1000000) && d.sectors_48 == .Value(1000000)
+    assert d.security is .Value(_) && d.security_feature is .Disabled
+    assert ata_rules(raw)?.is_empty()
+    raw[120] = 0x41
+    assert ata_rules(raw)? == [Rule.SectorCountsDiffer]
+    // The 28-bit count stops at 0FFFFFFFh; only that value goes with a larger count.
+    put(mut raw, 200, [0, 0, 0, 0x10])
+    assert ata_rules(raw)? == [Rule.SectorCountsDiffer]
+    put(mut raw, 120, [0xff, 0xff, 0xff, 0x0f])
+    assert ata_rules(raw)?.is_empty()
+    raw = plain_ata()
+    // Enabled in word 128 only, then in both, then in word 85 only.
+    raw[256] = 0x03
+    assert ata_rules(raw)? == [Rule.SecurityBitsDiffer]
+    raw[170] = 0x02
+    assert ata_rules(raw)?.is_empty()
+    raw[256] = 0x01
+    assert ata_rules(raw)? == [Rule.SecurityBitsDiffer]
+    raw[256] = 0
+    assert ata_rules(raw)? == [Rule.SecurityBitsDiffer]
+    // Locked and enabled is possible; locked and frozen, or locked and not enabled, is not.
+    raw[256] = 0x07
+    assert ata_rules(raw)?.is_empty()
+    raw[256] = 0x0f
+    assert ata_rules(raw)? == [Rule.ImpossibleLockState]
+    raw[256] = 0x05
+    raw[170] = 0
+    assert ata_rules(raw)? == [Rule.ImpossibleLockState]
+    raw = plain_ata()
+    raw[510] = 0xa5
+    assert ata_rules(raw)? == [Rule.ChecksumWrong]
+}
+
+priv fn inquiry(product: str, revision: str) -> scsi.Inquiry fails { DecodeError } {
+    let raw: Vec<u8> = Vec.filled(36, ' ')
+    put(mut raw, 0, [0, 0, 6, 2, 31, 0, 0, 0])
+    put(mut raw, 16, std.bytes.of_str(product))
+    put(mut raw, 32, std.bytes.of_str(revision))
+    scsi.Inquiry.decode(raw)?
+}
+
+priv fn unit_serial(text: str) -> scsi.UnitSerial fails { DecodeError } {
+    let raw: Vec<u8> = [0, 0x80, 0, text.len().to_u8()]
+    raw.append_move(std.bytes.of_str(text))
+    scsi.UnitSerial.decode(raw)?
+}
+
+test "conflicts between a drive and the adapter in front of it" {
+    let f = DriveFacts.new()
+    f.add_ata_identify(ata.IdentifyDevice.decode(plain_ata())?)
+    // What a SAT layer does: the first 16 bytes of the model, the last four of the firmware.
+    f.add_scsi_inquiry(inquiry("MAKER MODEL 1234", "3456")?)
+    f.add_scsi_serial(unit_serial("               SER-1")?)
+    let capacity: Vec<u8> = Vec.filled(32, 0)
+    put(mut capacity, 0, [0, 0, 0, 0, 0, 0x0f, 0x42, 0x3f, 0, 0, 2, 0])
+    f.add_scsi_capacity(scsi.Capacity16.decode(capacity)?)
+    assert rules(f).is_empty()
+    let g = f.clone()
+    // The first four of the firmware are fine as well.
+    g.add_scsi_inquiry(inquiry("MAKER MODEL 1234", "FW12")?)
+    assert rules(g).is_empty()
+    // A bridge with its own name, serial and size.
+    let h = DriveFacts.new()
+    h.add_ata_identify(ata.IdentifyDevice.decode(plain_ata())?)
+    h.add_scsi_inquiry(inquiry("USB BRIDGE", "0100")?)
+    h.add_scsi_serial(unit_serial("0123456789")?)
+    capacity[7] = 0x3e
+    capacity[10] = 0x10
+    h.add_scsi_capacity(scsi.Capacity16.decode(capacity)?)
+    assert rules(h) == [Rule.ModelDiffers, Rule.SerialDiffers, Rule.FirmwareDiffers, Rule.CapacityDiffers, Rule.BlockSizeDiffers]
+    let c = h.conflicts()
+    assert c[1].left == Claim { source: .AtaIdentifyDevice, says: "SER-1" }
+    assert c[1].right == Claim { source: .ScsiUnitSerial, says: "0123456789" }
+    // Blank text is no claim.
+    let blank = DriveFacts.new()
+    blank.add_ata_identify(ata.IdentifyDevice.decode(plain_ata())?)
+    blank.add_scsi_serial(unit_serial("        ")?)
+    assert rules(blank).is_empty()
+    let first = DriveFacts.new()
+    first.add_scsi_serial(unit_serial("        ")?)
+    first.add_ata_identify(ata.IdentifyDevice.decode(plain_ata())?)
+    assert rules(first).is_empty()
+}
+
+test "conflicts over identifiers and rotation" {
+    let raw = plain_ata()
+    put(mut raw, 174, [0, 0x41])
+    put(mut raw, 216, [0x01, 0x50, 0x03, 0x02, 0x05, 0x04, 0x07, 0x06])
+    put(mut raw, 434, [1, 0])
+    raw[169] = 0x41
+    raw[168] = 0
+    let page: Vec<u8> = [0, 0x83, 0, 12, 1, 3, 0, 8, 0x50, 1, 2, 3, 4, 5, 6, 7]
+    let spin: Vec<u8> = Vec.filled(64, 0)
+    put(mut spin, 0, [0, 0xb1, 0, 60, 0, 1])
+    let f = DriveFacts.new()
+    let d = ata.IdentifyDevice.decode(raw)?
+    assert d.world_wide_name == .Value(0x5001_0203_0405_0607)
+    f.add_ata_identify(d)
+    let same = f.clone()
+    same.add_scsi_identification(scsi.DeviceIdentification.decode(page)?)
+    same.add_scsi_block_characteristics(scsi.BlockCharacteristics.decode(spin)?)
+    assert rules(same).is_empty()
+    page[15] = 8
+    put(mut spin, 4, [0x1c, 0x20])
+    f.add_scsi_identification(scsi.DeviceIdentification.decode(page)?)
+    f.add_scsi_block_characteristics(scsi.BlockCharacteristics.decode(spin)?)
+    assert rules(f) == [Rule.IdentifierDiffers, Rule.MediaDiffers]
+    assert f.conflicts()[0].left == Claim { source: .AtaIdentifyDevice, says: "5001020304050607" }
+    assert f.conflicts()[0].right == Claim { source: .ScsiDeviceIdentification, says: "5001020304050608" }
+    // An identifier of another kind contradicts nothing.
+    page[5] = 2
+    let other = DriveFacts.new()
+    other.add_ata_identify(ata.IdentifyDevice.decode(raw)?)
+    other.add_scsi_identification(scsi.DeviceIdentification.decode(page)?)
+    assert other.identifiers.len() == 2 && rules(other).is_empty()
+}
+
+priv fn sanitize_rules(raw: [u8]) -> Vec<Rule> fails { DecodeError } {
+    let f = DriveFacts.new()
+    f.add_nvme_sanitize(nvme.SanitizeStatus.decode(raw)?)
+    rules(f)
+}
+
+test "conflicts within the NVMe logs" {
+    let log: Vec<u8> = Vec.filled(512, 0)
+    // Completed, and the progress is FFFFh as it should be.
+    put(mut log, 0, [0xff, 0xff, 1, 0, 2, 0, 0, 0])
+    assert sanitize_rules(log)?.is_empty()
+    log[0] = 0xfe
+    assert sanitize_rules(log)? == [Rule.ProgressWithoutSanitize]
+    // In progress, any value goes.
+    log[2] = 2
+    assert sanitize_rules(log)?.is_empty()
+    log[0] = 0xff
+    log[3] = 0x08
+    assert sanitize_rules(log)? == [Rule.PurgedWithoutSuccess]
+    log[2] = 1
+    assert sanitize_rules(log)?.is_empty()
+    let smart: Vec<u8> = Vec.filled(512, 0)
+    for (warning, spare, threshold, wrong) in [(0u8, 10u8, 10u8, false), (1, 9, 10, false), (0, 9, 10, true), (1, 10, 10, true), (2, 11, 10, false)] {
+        smart[0] = warning
+        smart[3] = spare
+        smart[4] = threshold
+        let f = DriveFacts.new()
+        f.add_nvme_smart(nvme.SmartLog.decode(smart)?)
+        assert rules(f).contains(.SpareWarningDiffers) == wrong
+    }
+}
+
+test "conflicts between NVMe structures" {
+    let controller: Vec<u8> = Vec.filled(4096, 0)
+    // Namespace Management, 1 MiB in total, and crypto erase as the only sanitize method.
+    controller[256] = 0x08
+    controller[282] = 0x10
+    controller[328] = 0x01
+    let namespace_data: Vec<u8> = Vec.filled(4096, 0)
+    put(mut namespace_data, 0, [0, 8, 0, 0, 0, 0, 0, 0, 0, 8])
+    namespace_data[130] = 9
+    let log: Vec<u8> = Vec.filled(512, 0)
+    put(mut log, 0, [0xff, 0xff, 1, 0, 4])
+    let f = DriveFacts.new()
+    f.add_nvme_controller(nvme.IdentifyController.decode(controller)?)
+    f.add_nvme_namespace(nvme.IdentifyNamespace.decode(namespace_data)?)
+    f.add_nvme_sanitize(nvme.SanitizeStatus.decode(log)?)
+    assert f.namespace_capacity_bytes[0].value == .Value(Counter128 { lo: 1048576, hi: 0 })
+    assert f.total_nvm_bytes[0].value == .Value(Counter128 { lo: 1048576, hi: 0 })
+    assert f.last_sanitize_method[0].value == .Value(.NvmeSanitizeCryptoErase)
+    assert rules(f).is_empty()
+    log[4] = 2
+    f.add_nvme_sanitize(nvme.SanitizeStatus.decode(log)?)
+    namespace_data[8] = 1
+    f.add_nvme_namespace(nvme.IdentifyNamespace.decode(namespace_data)?)
+    assert rules(f) == [Rule.SanitizeMethodUnsupported, Rule.NamespaceLargerThanDrive]
+}
+
+test "conflicts that an emulated drive really has" {
+    provide { std.sys.SystemFs } {
+        let f = DriveFacts.new()
+        f.add_nvme_controller(nvme.IdentifyController.decode(fixture.load("fixtures/emulated/nvme-identify-controller.hex")?.bytes)?)
+        f.add_nvme_namespace(nvme.IdentifyNamespace.decode(fixture.load("fixtures/emulated/nvme-identify-namespace.hex")?.bytes)?)
+        f.add_nvme_smart(nvme.SmartLog.decode(fixture.load("fixtures/emulated/nvme-smart.hex")?.bytes)?)
+        // QEMU raises the warning it was told to and gives a spare of 0 percent with threshold 0.
+        // It also gives a total capacity of 0.
+        assert rules(f) == [Rule.SpareWarningDiffers, Rule.NamespaceLargerThanDrive]
+        let g = DriveFacts.new()
+        g.add_ata_identify(ata.IdentifyDevice.decode(fixture.load("fixtures/emulated/ata-identify-device.hex")?.bytes)?)
+        g.add_scsi_identification(scsi.DeviceIdentification.decode(fixture.load("fixtures/emulated/scsi-vpd-device-identification.hex")?.bytes)?)
+        assert rules(g).is_empty()
+    }
+}
+
+test "differences between two looks at a drive" {
+    let raw = plain_ata()
+    raw[256] = 0x07
+    raw[170] = 0x02
+    let before = DriveFacts.new()
+    before.add_ata_identify(ata.IdentifyDevice.decode(raw)?)
+    before.add_scsi_serial(unit_serial("SER-1")?)
+    assert before.differences(before).is_empty()
+    raw = plain_ata()
+    put_swapped(mut raw, 20, "SER-2", 20)
+    let after = DriveFacts.new()
+    after.add_ata_identify(ata.IdentifyDevice.decode(raw)?)
+    let d = before.differences(after)
+    // The VPD page is only on one side, so nothing is said about it.
+    assert d.len() == 2
+    assert d[0] == Difference { topic: .Serial, source: .AtaIdentifyDevice, before: "SER-1", after: "SER-2" }
+    assert d[1].topic is .Lock
+    assert d[1].before == "enabled: yes, locked: yes, frozen: no, count expired: no"
+    assert d[1].after == "enabled: no, locked: no, frozen: no, count expired: no"
+}
+
+test "differences in erase support and in several namespaces" {
+    let controller: Vec<u8> = Vec.filled(4096, 0)
+    controller[328] = 0x01
+    let small: Vec<u8> = Vec.filled(4096, 0)
+    small[0] = 8
+    small[130] = 9
+    let large = small.clone()
+    large[0] = 16
+    let before = DriveFacts.new()
+    before.add_nvme_controller(nvme.IdentifyController.decode(controller)?)
+    before.add_nvme_namespace(nvme.IdentifyNamespace.decode(small)?)
+    before.add_nvme_namespace(nvme.IdentifyNamespace.decode(small)?)
+    controller[328] = 0x03
+    let after = DriveFacts.new()
+    after.add_nvme_controller(nvme.IdentifyController.decode(controller)?)
+    after.add_nvme_namespace(nvme.IdentifyNamespace.decode(small)?)
+    after.add_nvme_namespace(nvme.IdentifyNamespace.decode(large)?)
+    assert before.differences(after) == [
+        Difference { topic: .Capacity, source: .NvmeIdentifyNamespace, before: "4096 bytes, 4096 bytes", after: "4096 bytes, 8192 bytes" },
+        Difference { topic: .EraseSupport, source: .NvmeIdentifyController, before: "sanitize block erase: unsupported", after: "sanitize block erase: supported" },
+    ]
+}
+
+test "differences in the NVMe logs" {
+    let smart: Vec<u8> = Vec.filled(512, 0)
+    let log: Vec<u8> = Vec.filled(512, 0)
+    put(mut log, 0, [0xff, 0xff, 0, 0])
+    smart[128] = 9
+    let before = DriveFacts.new()
+    before.add_nvme_smart(nvme.SmartLog.decode(smart)?)
+    before.add_nvme_sanitize(nvme.SanitizeStatus.decode(log)?)
+    // More hours are normal, fewer are not.
+    smart[128] = 10
+    smart[160] = 3
+    put(mut log, 2, [1, 0, 2])
+    let after = DriveFacts.new()
+    after.add_nvme_smart(nvme.SmartLog.decode(smart)?)
+    after.add_nvme_sanitize(nvme.SanitizeStatus.decode(log)?)
+    let up = before.differences(after)
+    assert up == [
+        Difference { topic: .LastSanitize, source: .NvmeSanitizeStatus, before: "never started", after: "completed" },
+        Difference { topic: .MediaErrors, source: .NvmeSmartLog, before: "0", after: "3" },
+    ]
+    let down = after.differences(before)
+    assert down.len() == 3 && down[2] == Difference { topic: .PowerOnHours, source: .NvmeSmartLog, before: "10", after: "9" }
+}
+
+test "conflicts and differences accept anything that decodes" {
+    verify.property(seed: 61, trials: 60) { mut t =>
+        let raw: Vec<u8> = []
+        for _ in 0..4096 { raw.push(t.draw<u8>()) }
+        let f = DriveFacts.new()
+        f.add_nvme_controller(nvme.IdentifyController.decode(raw)?)
+        f.add_nvme_namespace(nvme.IdentifyNamespace.decode(raw)?)
+        f.add_nvme_smart(nvme.SmartLog.decode(raw)?)
+        f.add_nvme_sanitize(nvme.SanitizeStatus.decode(raw)?)
+        f.add_ata_identify(ata.IdentifyDevice.decode(raw)?)
+        f.add_ata_smart(ata.SmartData.decode(raw)?, ata.SmartThresholds.decode(raw)?)
+        f.add_scsi_capacity(scsi.Capacity16.decode(raw)?)
+        for c in f.conflicts() { if c.left == c.right { return false } }
+        f.differences(f).is_empty()
+    }
+}
