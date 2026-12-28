@@ -275,3 +275,21 @@ test "SCSI flags are read one bit at a time" {
         assert r.extend == (n == 0)
     }
 }
+
+test "sense response codes, and the key specific flags as sent" {
+    for code in 0x70..0x74 {
+        let raw: Vec<u8> = Vec.filled(18, 0)
+        raw[0] = code.to_u8()
+        raw[1] = if code == 0x72 { 1 } else { 0 }
+        raw[7] = if code < 0x72 { 10 } else { 0 }
+        raw[15] = 0xc5
+        let s = Sense.decode(raw)?
+        assert (s.format is .Fixed) == (code < 0x72)
+        assert s.deferred == (code == 0x71 || code == 0x73)
+        if code < 0x72 { assert s.key_specific == .Value(KeySpecific { flags: 0xc5, value: 0 }) }
+    }
+}
+
+test "a wrong VPD page names the page it found" {
+    assert (try UnitSerial.decode([0u8, 0x83, 0, 0])) == .Err(.Mismatch { at: 1, want: 0x80, got: 0x83 })
+}

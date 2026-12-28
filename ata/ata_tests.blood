@@ -201,7 +201,7 @@ test "SMART tables" {
         let d = SmartData.decode(pricolici.fixture.load("fixtures/ata/smart-data.hex")?.bytes)?
         let t = SmartThresholds.decode(pricolici.fixture.load("fixtures/ata/smart-thresholds.hex")?.bytes)?
         assert d.checksum_valid && t.checksum_valid
-        assert d.revision == 0x0010
+        assert d.revision == 0x0010 && t.revision == 0x0010
         assert d.attributes.len() == 5
         let a = d.attributes[0]
         assert a.id == 1 && a.slot == 0 && a.flags == 0x000f
@@ -250,5 +250,8 @@ test "words 69, 119 and 169 are read one bit at a time" {
     let raw = fill(SECTOR_SIZE, 0xff)
     let d = IdentifyDevice.decode(raw)?
     assert !d.trim && !d.encrypts_all_data
+    let alone = fill(SECTOR_SIZE, 0)
+    set(mut alone, 169, 0xffff)
+    assert !IdentifyDevice.decode(alone)?.trim
     assert d.sectors_extended is .NotReported && d.sanitize is .NotReported
 }

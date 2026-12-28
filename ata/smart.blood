@@ -3,9 +3,9 @@ namespace pricolici.ata
 /// Entries in each SMART table.
 pub const SMART_SLOTS: u64 = 30
 
-/// One entry of the attribute table: 12 bytes. ATA-3 (X3T13/2008D Revision 7b) is the last
-/// standard to define it, and later ones make it vendor specific. The layout below is the one
-/// that smartmontools (from SFF-8035i Revision 2) and openSeaChest agree on.
+/// One entry of the attribute table: 12 bytes. Current ATA standards leave these bytes to the
+/// vendor. The layout below is the one that smartmontools (which cites SFF-8035i Revision 2)
+/// and openSeaChest agree on.
 @derive(Copy, Eq, Show)
 pub struct SmartAttribute {
     /// Position in the table, from 0. Unused entries are left out, so there can be gaps.
@@ -43,7 +43,8 @@ pub fn SmartAttribute.raw_u48(a: SmartAttribute) -> u64 {
 pub enum AttributeState {
     /// The threshold table has no entry for it.
     NoThreshold
-    /// Above the threshold, or the threshold is 0, which ATA-3 defines as "always passing".
+    /// Above the threshold, or the threshold is 0, which ATA-3 (X3T13/2008D
+    /// Revision 7b) defines as "always passing".
     Passing
     /// `worst` is at or below the threshold, and `current` is above it.
     FailedInPast
@@ -73,8 +74,8 @@ pub struct SmartThreshold {
     pub threshold: u8
 }
 
-/// SMART READ THRESHOLDS: the threshold table, bytes 2 to 361. Obsolete since ATA-4,
-/// and still sent by most drives.
+/// SMART READ THRESHOLDS: the threshold table, bytes 2 to 361. Current ATA standards call it
+/// obsolete. Layout as in smartmontools and openSeaChest.
 @derive(Eq, Show)
 pub struct SmartThresholds {
     /// Bytes 0 and 1.

@@ -359,3 +359,10 @@ test "critical warnings are read one bit at a time" {
         assert w.personality_indeterminate == (n == 6)
     }
 }
+
+test "both format counts add up" {
+    let raw = fill(IDENTIFY_SIZE, 0)
+    raw[25] = 2
+    raw[82] = 4
+    assert IdentifyNamespace.decode(raw)?.formats.len() == 7
+}
