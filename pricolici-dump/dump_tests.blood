@@ -96,6 +96,14 @@ test "compare names what only one side has" {
     assert d.to_text() == "structure: compare\ndifferences:\n  -\n    topic: serial\n    source: scsi_unit_serial\n    before: A\n    after: B\nnot_compared:\n  - scsi-capacity: only before\n"
 }
 
+test "sample states what it assumes" {
+    provide { std.sys.SystemFs } {
+        let text = run(["sample", "1000", "1000"])?
+        assert text.contains("one_in: 20\nfewer_than_blocks: 1\nassumes: ") && text.contains("leaves_out: spare area")
+        assert is_json(run(["--json", "sample", "1000", "10", "100"])?)
+    }
+}
+
 test "device and kernel paths are recognised" {
     for path in ["/dev", "/dev/sda", "/dev/nvme0n1", "/dev/disk/by-id/x", "/proc/1/mem", "/sys/class"] {
         assert is_live_path(path)
@@ -107,7 +115,7 @@ test "device and kernel paths are recognised" {
 
 test "command line errors" {
     provide { std.sys.SystemFs } {
-        for line in ["ata-identify", "--nope x y", "facts nofile", "ata-identify a b", "compare a=b", "compare -- a=b", "compare a=b --"] {
+        for line in ["ata-identify", "--nope x y", "facts nofile", "ata-identify a b", "compare a=b", "compare -- a=b", "compare a=b --", "sample 5", "sample 5 6", "sample 5 x", "sample 5 5 1", "sample 9 9 9 9", "--explain sample 5 5"] {
             let .Err(f) = (try run(std.text.split(line, " "))) else { return assert false }
             assert f.usage
         }

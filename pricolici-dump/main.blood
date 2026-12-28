@@ -3,6 +3,7 @@ namespace pricolici_dump
 priv const USAGE: str = "usage: pricolici-dump [--json] [--explain] TYPE FILE
        pricolici-dump [--json] facts TYPE=FILE...
        pricolici-dump [--json] compare TYPE=FILE... -- TYPE=FILE...
+       pricolici-dump [--json] sample BLOCKS READ [ONE_IN]
 
 Decodes a saved binary file and prints it as text, or as JSON with --json.
 It never opens a device. With --explain, every value comes with its place in
@@ -29,7 +30,11 @@ where they contradict each other. compare lists what changed from the
 files before -- to those after it. Both do not take nvme-completion or
 sense data, and need ata-smart and ata-thresholds together.
 
-Neither shows whether data was erased.
+sample reads no file. Of BLOCKS addressable blocks, READ were read at random
+and none held leftover data: it calculates how many blocks could still hold
+some. The chance to be wrong is at most 1 in ONE_IN (20 if left out).
+
+None of these shows whether data was erased.
 "
 
 /// Larger than any structure this program knows.
@@ -194,6 +199,25 @@ priv fn read_parts(pairs: [str]) -> Vec<Part> needs { std.sys.Fs } fails { Fault
     parts
 }
 
+priv fn count(text: str) -> u64 fails { Fault } {
+    std.text.parse_u64(text) catch { _ => fail Fault { msg: "not a whole number: $text", usage: true } }
+}
+
+pub fn dump_sample(blocks: u64, read: u64, one_in: u64) -> Doc fails { Fault } {
+    let limit = pricolici.leftover_limit(blocks, read, one_in) ?? {
+        fail Fault { msg: "READ must be from 1 to BLOCKS, and ONE_IN at least 2", usage: true }
+    }
+    let d = Doc.new()
+    d.text("structure", "sample")
+    d.big("blocks", "$blocks")
+    d.big("read_at_random", "$read")
+    d.big("one_in", "$one_in")
+    d.big("fewer_than_blocks", "$limit")
+    d.text("assumes", "every block was equally likely to be read, and the drive returned what is on its media")
+    d.text("leaves_out", "spare area, retired blocks and other places without an address")
+    d
+}
+
 /// Runs one command line and returns what to print.
 pub fn run(args: Vec<str>) -> str needs { std.sys.Fs } fails { Fault } {
     let json = false
@@ -206,11 +230,14 @@ pub fn run(args: Vec<str>) -> str needs { std.sys.Fs } fails { Fault } {
         } else { rest.push(a.clone()) }
     }
     if rest.len() < 2 { fail Fault { msg: "a type and a file are needed", usage: true } }
-    if places && (rest[0] == "facts" || rest[0] == "compare") {
+    if places && (rest[0] == "facts" || rest[0] == "compare" || rest[0] == "sample") {
         fail Fault { msg: "--explain works on one file at a time", usage: true }
     }
     let doc = Doc.new()
-    if rest[0] == "facts" {
+    if rest[0] == "sample" {
+        if rest.len() < 3 || rest.len() > 4 { fail Fault { msg: "sample needs BLOCKS and READ", usage: true } }
+        doc = dump_sample(count(rest[1])?, count(rest[2])?, if rest.len() == 4 { count(rest[3])? } else { 20 })?
+    } else if rest[0] == "facts" {
         let parts = read_parts(rest[1..rest.len()])?
         doc = dump_parts(parts) catch {
             Fault { msg, usage } => fail Fault { msg, usage }

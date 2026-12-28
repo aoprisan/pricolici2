@@ -24,6 +24,7 @@ scsi/sense.blood         pricolici.scsi: Sense, AtaRegisters
 facts.blood              pricolici: DriveFacts
 conflicts.blood          pricolici: DriveFacts.conflicts
 differences.blood        pricolici: DriveFacts.differences
+sampling.blood           pricolici: leftover_limit, sample_size
 pricolici-dump/          separate member: the command line program
 *_tests.blood            tests; the fixture reader is fixture_tests.blood
 fixtures/                text fixtures
@@ -73,6 +74,13 @@ gives the clause that it comes from, and two claims. It is not a verdict:
 `before.differences(after)` lists what changed between two looks at a drive. It compares a structure
 only if both sides have it. A changed serial number may mean that these are two drives. Neither function says
 whether data was erased.
+
+## Sampling
+
+`leftover_limit(total, sampled, one_in)` is a calculation only: the library reads no blocks. A sample without
+replacement follows the hypergeometric distribution. The function replaces it by two simpler upper bounds, takes the
+better one and rounds up, so the result is never too small. The tests compare it with the exact distribution
+for every sample of up to 40 blocks, and for four large drives calculated separately.
 
 ## pricolici-dump
 

@@ -22,6 +22,7 @@ repository needs exactly version 0.0.25.
 | `pricolici.ata` | IDENTIFY DEVICE, SMART attributes and thresholds |
 | `pricolici.scsi` | standard INQUIRY, VPD pages 00h, 80h, 83h and B1h, READ CAPACITY(16), fixed and descriptor sense data with the ATA registers |
 | `pricolici` | `DriveFacts`: what all of these say about one drive, each value with its source; where these claims contradict each other; what changed between two looks |
+| `pricolici` | `leftover_limit`, `sample_size`: how much leftover data a random sample of blocks can miss |
 
 ```blood
 let id = pricolici.ata.IdentifyDevice.decode(raw)?
@@ -74,7 +75,24 @@ security.erase_time: 582 min
 ./pricolici-dump.out compare ata-identify=before.bin -- ata-identify=after.bin
 ```
 
-Neither says whether data was erased.
+`sample` answers this: of so many blocks, some were read at random and held no leftover data, so how many could
+still hold some? Here, for a 1 TB drive with 10,000 blocks read:
+
+```text
+$ ./pricolici-dump.out sample 1953525168 10000
+structure: sample
+blocks: 1953525168
+read_at_random: 10000
+one_in: 20
+fewer_than_blocks: 585137
+assumes: every block was equally likely to be read, and the drive returned what is on its media
+leaves_out: spare area, retired blocks and other places without an address
+```
+
+`one_in: 20` is 95 % confidence. An SSD stores data in more places than it has addresses for; this
+says nothing about those.
+
+None of these says whether data was erased.
 
 It prints text, or one line of JSON. `--help` lists the types. In JSON:
 
