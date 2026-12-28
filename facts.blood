@@ -1,0 +1,349 @@
+namespace pricolici
+
+/// The structure that a fact was read from.
+@derive(Copy, Eq, Show)
+pub enum Source {
+    NvmeIdentifyController
+    NvmeIdentifyNamespace
+    NvmeSmartLog
+    NvmeSanitizeStatus
+    AtaIdentifyDevice
+    AtaSmartData
+    AtaSmartThresholds
+    ScsiInquiry
+    /// VPD page 80h.
+    ScsiUnitSerial
+    /// VPD page 83h.
+    ScsiDeviceIdentification
+    /// VPD page B1h.
+    ScsiBlockCharacteristics
+    ScsiReadCapacity16
+}
+
+/// One thing that one structure says. Its field docs are in the decoder of that structure.
+@derive(Eq, Show)
+pub struct Fact<T> {
+    pub value: Reported<T>
+    pub source: Source
+}
+
+@derive(Copy, Eq, Show)
+pub enum IdentifierKind {
+    /// NVMe NGUID, 16 bytes.
+    Nguid
+    /// NVMe or SCSI EUI-64 based identifier.
+    Eui64
+    /// ATA World Wide Name or SCSI NAA designator.
+    Naa
+}
+
+/// A worldwide unique identifier, most significant byte first.
+@derive(Eq, Show)
+pub struct Identifier {
+    pub kind: IdentifierKind
+    pub bytes: Vec<u8>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Media {
+    NonRotating
+    Rotating { rpm: u16 }
+    /// A reserved rotation rate.
+    Unknown(u16)
+}
+
+/// The ATA Security state. The library decodes no lock state for NVMe or SCSI drives:
+/// they give it through security protocols such as TCG, which are out of scope.
+@derive(Copy, Eq, Show)
+pub struct LockState {
+    pub enabled: bool
+    pub locked: bool
+    pub frozen: bool
+    pub count_expired: bool
+}
+
+/// One health value as the drive gives it. There is no overall verdict.
+@derive(Eq, Show)
+pub enum Health {
+    /// NVMe Critical Warning, all bits. Zero means no warning.
+    CriticalWarning(u8)
+    /// NVMe Percentage Used: may exceed 100, and 255 means more than 254.
+    PercentageUsed(u8)
+    /// NVMe Available Spare and its threshold, in percent.
+    AvailableSpare { percent: u8, threshold: u8 }
+    /// NVMe Composite Temperature, in kelvins.
+    TemperatureKelvin(u16)
+    /// NVMe Media and Data Integrity Errors.
+    MediaErrors(Counter128)
+    /// NVMe Power On Hours.
+    PowerOnHours(Counter128)
+    /// ATA SMART attributes compared with their thresholds, by ID. `compared` is how
+    /// many attributes had a threshold; the raw values are vendor specific and not used.
+    SmartAttributes { compared: u64, failing_now: Vec<u8>, failed_in_past: Vec<u8> }
+}
+
+/// An erase method that a structure says something about. Being listed here is not advice to use it.
+@derive(Copy, Eq, Show)
+pub enum EraseMethod {
+    NvmeSanitizeCryptoErase
+    NvmeSanitizeBlockErase
+    NvmeSanitizeOverwrite
+    /// The Format NVM command as such.
+    NvmeFormat
+    NvmeFormatCryptoErase
+    AtaSanitizeCryptoScramble
+    AtaSanitizeBlockErase
+    AtaSanitizeOverwrite
+    AtaSecurityErase
+    AtaEnhancedSecurityErase
+}
+
+@derive(Copy, Eq, Show)
+pub enum Support { Supported, Unsupported, NotReported }
+
+@derive(Copy, Eq, Show)
+pub struct EraseCapability {
+    pub method: EraseMethod
+    pub support: Support
+    pub source: Source
+}
+
+/// What the structures of one drive say, side by side. Each list has one entry for every structure
+/// that covers the topic, so structures that disagree (as a USB bridge and the drive
+/// behind it may) are both visible, and nothing is chosen for you. An empty list means
+/// that no structure given so far covers the topic.
+///
+/// These are the drive's own claims. They do not show that data was erased.
+@derive(Eq, Show)
+pub struct DriveFacts {
+    pub model: Vec<Fact<RawText>>
+    pub serial: Vec<Fact<RawText>>
+    pub firmware: Vec<Fact<RawText>>
+    pub identifiers: Vec<Fact<Identifier>>
+    /// Addressable size in bytes, of one namespace or logical unit.
+    pub capacity_bytes: Vec<Fact<Counter128>>
+    /// NVMe Total NVM Capacity in bytes, of all namespaces and unallocated space.
+    pub total_nvm_bytes: Vec<Fact<Counter128>>
+    pub logical_block_bytes: Vec<Fact<u64>>
+    pub media: Vec<Fact<Media>>
+    pub health: Vec<Fact<Health>>
+    pub lock: Vec<Fact<LockState>>
+    pub erase: Vec<EraseCapability>
+    /// The state of the last NVMe sanitize operation.
+    pub last_sanitize: Vec<Fact<nvme.SanitizeState>>
+    /// Whether the checksum of an ATA structure is right. If not, distrust its other facts.
+    pub checksum_valid: Vec<Fact<bool>>
+}
+
+pub fn DriveFacts.new() -> DriveFacts {
+    DriveFacts {
+        model: []
+        serial: []
+        firmware: []
+        identifiers: []
+        capacity_bytes: []
+        total_nvm_bytes: []
+        logical_block_bytes: []
+        media: []
+        health: []
+        lock: []
+        erase: []
+        last_sanitize: []
+        checksum_valid: []
+    }
+}
+
+priv fn known<T>(move value: T, source: Source) -> Fact<T> { Fact { value: .Value(move value), source } }
+
+priv fn from_option<T>(move value: Option<T>, source: Source) -> Fact<T> {
+    match move value {
+        .Some(v) => Fact { value: .Value(move v), source }
+        .None => Fact { value: .NotReported, source }
+    }
+}
+
+priv fn support(yes: bool) -> Support { if yes { .Supported } else { .Unsupported } }
+
+priv fn identifier_fact(kind: IdentifierKind, id: Reported<Vec<u8>>, source: Source) -> Fact<Identifier> {
+    match id {
+        .Value(bytes) => known(Identifier { kind, bytes: bytes.clone() }, source)
+        .NotReported => Fact { value: .NotReported, source }
+        .Unsupported => Fact { value: .Unsupported, source }
+    }
+}
+
+pub fn DriveFacts.add_nvme_controller(mut f: DriveFacts, c: nvme.IdentifyController) {
+    let source: Source = .NvmeIdentifyController
+    f.model.push(known(c.model.clone(), source))
+    f.serial.push(known(c.serial.clone(), source))
+    f.firmware.push(known(c.firmware.clone(), source))
+    f.total_nvm_bytes.push(Fact { value: c.total_capacity.clone(), source })
+    let crypto = false
+    let block = false
+    let overwrite = false
+    if c.sanitize is .Value(s) {
+        crypto = s.crypto_erase
+        block = s.block_erase
+        overwrite = s.overwrite
+    }
+    f.erase.push(EraseCapability { method: .NvmeSanitizeCryptoErase, support: support(crypto), source })
+    f.erase.push(EraseCapability { method: .NvmeSanitizeBlockErase, support: support(block), source })
+    f.erase.push(EraseCapability { method: .NvmeSanitizeOverwrite, support: support(overwrite), source })
+    let format = false
+    let format_crypto = false
+    if c.format is .Value(n) {
+        format = true
+        format_crypto = n.crypto_erase
+    }
+    f.erase.push(EraseCapability { method: .NvmeFormat, support: support(format), source })
+    f.erase.push(EraseCapability { method: .NvmeFormatCryptoErase, support: support(format_crypto), source })
+}
+
+pub fn DriveFacts.add_nvme_namespace(mut f: DriveFacts, n: nvme.IdentifyNamespace) {
+    let source: Source = .NvmeIdentifyNamespace
+    f.identifiers.push(identifier_fact(.Nguid, n.nguid, source))
+    f.identifiers.push(identifier_fact(.Eui64, n.eui64, source))
+    f.capacity_bytes.push(from_option(n.size_bytes(), source))
+    let block: Option<u64> = .None
+    if n.current_format() is .Some(l) { block = l.data_bytes() }
+    f.logical_block_bytes.push(from_option(block, source))
+}
+
+pub fn DriveFacts.add_nvme_smart(mut f: DriveFacts, s: nvme.SmartLog) {
+    let source: Source = .NvmeSmartLog
+    f.health.push(known(Health.CriticalWarning(s.critical_warning.raw), source))
+    f.health.push(known(Health.PercentageUsed(s.percentage_used), source))
+    f.health.push(known(Health.AvailableSpare { percent: s.available_spare, threshold: s.spare_threshold }, source))
+    f.health.push(known(Health.TemperatureKelvin(s.temperature), source))
+    f.health.push(known(Health.MediaErrors(s.media_errors), source))
+    f.health.push(known(Health.PowerOnHours(s.power_on_hours), source))
+}
+
+pub fn DriveFacts.add_nvme_sanitize(mut f: DriveFacts, s: nvme.SanitizeStatus) {
+    f.last_sanitize.push(known(s.state, .NvmeSanitizeStatus))
+}
+
+/// For IDENTIFY PACKET DEVICE data, only the identity and the checksum are taken.
+pub fn DriveFacts.add_ata_identify(mut f: DriveFacts, d: ata.IdentifyDevice) {
+    let source: Source = .AtaIdentifyDevice
+    f.model.push(known(d.model.clone(), source))
+    f.serial.push(known(d.serial.clone(), source))
+    f.firmware.push(known(d.firmware.clone(), source))
+    f.checksum_valid.push(match d.checksum {
+        .Valid => known(true, source)
+        .Invalid { .. } => known(false, source)
+        .NotReported { .. } => Fact { value: .NotReported, source }
+    })
+    if d.kind is .Atapi { return }
+    let wwn: Reported<Vec<u8>> = match d.world_wide_name {
+        .Value(n) => {
+            let bytes: Vec<u8> = []
+            for i in 0..8 { bytes.push((n >> (56 - i * 8) & 0xff).to_u8()) }
+            .Value(bytes)
+        }
+        .NotReported => .NotReported
+        .Unsupported => .Unsupported
+    }
+    f.identifiers.push(identifier_fact(.Naa, wwn, source))
+    f.capacity_bytes.push(from_option(d.size_bytes(), source))
+    f.logical_block_bytes.push(Fact { value: d.logical_sector_bytes.clone(), source })
+    f.media.push(match d.rotation {
+        .NotReported => Fact { value: .NotReported, source }
+        .NonRotating => known(Media.NonRotating, source)
+        .Rpm(rpm) => known(Media.Rotating { rpm }, source)
+        .Unknown(n) => known(Media.Unknown(n), source)
+    })
+    let secure: Support = .Unsupported
+    let enhanced: Support = .Unsupported
+    match d.security {
+        .Value(s) => {
+            f.lock.push(known(LockState { enabled: s.enabled, locked: s.locked, frozen: s.frozen, count_expired: s.count_expired }, source))
+            secure = .Supported
+            enhanced = support(s.enhanced_erase)
+        }
+        .NotReported => {
+            f.lock.push(Fact { value: .NotReported, source })
+            secure = .NotReported
+            enhanced = .NotReported
+        }
+        .Unsupported => f.lock.push(Fact { value: .Unsupported, source })
+    }
+    let crypto: Support = .Unsupported
+    let block: Support = .Unsupported
+    let overwrite: Support = .Unsupported
+    match d.sanitize {
+        .Value(s) => {
+            crypto = support(s.crypto_scramble)
+            block = support(s.block_erase)
+            overwrite = support(s.overwrite)
+        }
+        .NotReported => {
+            crypto = .NotReported
+            block = .NotReported
+            overwrite = .NotReported
+        }
+        .Unsupported => {}
+    }
+    f.erase.push(EraseCapability { method: .AtaSanitizeCryptoScramble, support: crypto, source })
+    f.erase.push(EraseCapability { method: .AtaSanitizeBlockErase, support: block, source })
+    f.erase.push(EraseCapability { method: .AtaSanitizeOverwrite, support: overwrite, source })
+    f.erase.push(EraseCapability { method: .AtaSecurityErase, support: secure, source })
+    f.erase.push(EraseCapability { method: .AtaEnhancedSecurityErase, support: enhanced, source })
+}
+
+/// Both tables are needed: an attribute means nothing without its threshold.
+pub fn DriveFacts.add_ata_smart(mut f: DriveFacts, data: ata.SmartData, limits: ata.SmartThresholds) {
+    let failing_now: Vec<u8> = []
+    let failed_in_past: Vec<u8> = []
+    let compared: u64 = 0
+    for a in data.attributes {
+        match limits.state(a) {
+            .NoThreshold => continue
+            .Passing => {}
+            .FailingNow => failing_now.push(a.id)
+            .FailedInPast => failed_in_past.push(a.id)
+        }
+        compared += 1
+    }
+    f.health.push(known(Health.SmartAttributes { compared, failing_now, failed_in_past }, .AtaSmartData))
+    f.checksum_valid.push(known(data.checksum_valid, .AtaSmartData))
+    f.checksum_valid.push(known(limits.checksum_valid, .AtaSmartThresholds))
+}
+
+pub fn DriveFacts.add_scsi_inquiry(mut f: DriveFacts, i: scsi.Inquiry) {
+    f.model.push(known(i.product.clone(), .ScsiInquiry))
+    f.firmware.push(known(i.revision.clone(), .ScsiInquiry))
+}
+
+pub fn DriveFacts.add_scsi_serial(mut f: DriveFacts, s: scsi.UnitSerial) {
+    f.serial.push(known(s.serial.clone(), .ScsiUnitSerial))
+}
+
+/// Takes the NAA and EUI-64 designators of the logical unit, and leaves out those of
+/// its ports and of the device around it.
+pub fn DriveFacts.add_scsi_identification(mut f: DriveFacts, d: scsi.DeviceIdentification) {
+    for g in d.designators {
+        if !(g.association is .LogicalUnit) { continue }
+        let kind: IdentifierKind = match g.kind {
+            .Naa => .Naa
+            .Eui64 => .Eui64
+            _ => continue
+        }
+        f.identifiers.push(known(Identifier { kind, bytes: g.data.clone() }, .ScsiDeviceIdentification))
+    }
+}
+
+pub fn DriveFacts.add_scsi_block_characteristics(mut f: DriveFacts, b: scsi.BlockCharacteristics) {
+    let source: Source = .ScsiBlockCharacteristics
+    f.media.push(match b.rotation {
+        .NotReported => Fact { value: .NotReported, source }
+        .NonRotating => known(Media.NonRotating, source)
+        .Rpm(rpm) => known(Media.Rotating { rpm }, source)
+        .Unknown(n) => known(Media.Unknown(n), source)
+    })
+}
+
+pub fn DriveFacts.add_scsi_capacity(mut f: DriveFacts, c: scsi.Capacity16) {
+    f.capacity_bytes.push(from_option(c.size_bytes(), .ScsiReadCapacity16))
+    f.logical_block_bytes.push(known(c.block_bytes.to_u64(), .ScsiReadCapacity16))
+}
