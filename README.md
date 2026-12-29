@@ -6,7 +6,7 @@ A [Blood](https://github.com/anomalyco/blood) library that decodes NVMe, ATA and
 raw bytes in, typed values out.
 
 **Status: pre-alpha, and not yet tested on data from a real drive.** Blood itself is pre-alpha too; this
-repository needs exactly version 0.0.25.
+repository needs exactly version 0.0.26.
 
 - **No I/O.** The library never opens a device or a file. You supply the bytes. The separate program
   `pricolici-dump` reads saved files, and refuses devices.
@@ -103,7 +103,7 @@ It prints text, or one line of JSON. `--help` lists the types. In JSON:
 
 ## Development
 
-With Blood 0.0.25, Clang 16 or later and [just](https://github.com/casey/just):
+With Blood 0.0.26, Clang 16 or later and [just](https://github.com/casey/just):
 
 ```sh
 just all
