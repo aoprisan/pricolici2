@@ -17,7 +17,7 @@ values out. It is the base for later drive diagnostics and erasure verification 
 
 ## Toolchain
 
-- Blood 0.0.26, pinned in `workspace.blood`. 0.0.26 refuses `toolchain` in a member package.
+- Blood 0.0.27, pinned in `workspace.blood`. 0.0.27 refuses `toolchain` in a member package.
 - The language is pre-alpha: do not trust memory for syntax or `std` names. Read `share/skill/SKILL.md`
   in the installed toolchain, then `blood guide language`, `bytes`, `testing` and `packages`.
 - Look a signature up before calling it: `blood map --sig 'std.bytes.Reader*'`.
