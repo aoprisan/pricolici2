@@ -26,11 +26,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends just clang
       # The version matches the pin in workspace.blood. The installer checks the archive's
       # SHA-256 itself; the line below checks the installer.
-      - name: Install Blood 0.0.27
+      - name: Install Blood 0.0.28
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/install.sh" https://raw.githubusercontent.com/anomalyco/blood/v0.0.27/tools/install/install.sh
+          curl -fsSL -o "$RUNNER_TEMP/install.sh" https://raw.githubusercontent.com/anomalyco/blood/v0.0.28/tools/install/install.sh
           echo "29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251  $RUNNER_TEMP/install.sh" | sha256sum -c -
-          sh "$RUNNER_TEMP/install.sh" --version 0.0.27
+          sh "$RUNNER_TEMP/install.sh" --version 0.0.28
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Fetch the packages in package.lock
         run: blood pkg fetch
@@ -53,11 +53,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang qemu-system-x86 busybox-static cpio zstd nvme-cli smartmontools hdparm sg3-utils
       # The version matches the pin in workspace.blood. The installer checks the archive's
       # SHA-256 itself; the line below checks the installer.
-      - name: Install Blood 0.0.27
+      - name: Install Blood 0.0.28
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/install.sh" https://raw.githubusercontent.com/anomalyco/blood/v0.0.27/tools/install/install.sh
+          curl -fsSL -o "$RUNNER_TEMP/install.sh" https://raw.githubusercontent.com/anomalyco/blood/v0.0.28/tools/install/install.sh
           echo "29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251  $RUNNER_TEMP/install.sh" | sha256sum -c -
-          sh "$RUNNER_TEMP/install.sh" --version 0.0.27
+          sh "$RUNNER_TEMP/install.sh" --version 0.0.28
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Fetch the packages in package.lock
         run: blood pkg fetch
