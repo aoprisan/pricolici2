@@ -24,8 +24,8 @@ priv fn check_every_length(raw: [u8]) -> bool {
         let _ = (try BlockCharacteristics.decode(part))
         if (try Capacity16.decode(part)) is .Ok(c) {
             let _ = c.size_bytes()
-            if n < CAPACITY_SIZE { good = false }
-        }
+            if n < CAPACITY_MIN { good = false }
+        } else if n >= CAPACITY_MIN { good = false }
         if (try Inquiry.decode(part)) is .Ok(_) && n < INQUIRY_SIZE { good = false }
         let _ = try Sense.decode_pass_through(part)
         if (try Sense.decode(part)) is .Ok(s) {
@@ -137,6 +137,9 @@ test "READ CAPACITY(16)" {
         let raw = zgriptor.fixture.load("fixtures/scsi/read-capacity-16.hex")?.bytes
         let c = Capacity16.decode(raw)?
         assert c.last_block == 0x0102_0304_0506_0707
+        // The reserved end may be missing, as Linux leaves it out for ATA drives.
+        for n in 16..32 { assert Capacity16.decode(raw[0..n])? == c }
+        assert (try Capacity16.decode(raw[0..15])) == .Err(.Short { need: 16, got: 15 })
         assert c.blocks() == .Some(0x0102_0304_0506_0708)
         assert c.block_bytes == 4096
         assert c.protection_enabled && c.protection_field == 1

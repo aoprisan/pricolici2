@@ -2,6 +2,9 @@ namespace zgriptor.scsi
 
 /// Length of READ CAPACITY(16) parameter data.
 pub const CAPACITY_SIZE: u64 = 32
+/// The least that `Capacity16.decode` takes. All its fields are in these bytes, and the rest is reserved (Seagate 100293068
+/// Rev. J Table 122). Linux sends no more than this for ATA drives (`ata_scsiop_read_cap`).
+pub const CAPACITY_MIN: u64 = 16
 
 /// READ CAPACITY(16) parameter data. T10/08-356r5 Table 47 (for SBC-3, which renamed TPE and TPRZ
 /// to LBPME and LBPRZ); Seagate 100293068 Rev. L Table 134; SNTL Table 6-27.
@@ -27,7 +30,7 @@ pub struct Capacity16 {
 }
 
 pub fn Capacity16.decode(raw: [u8]) -> Capacity16 fails { zgriptor.DecodeError } {
-    if raw.len() < CAPACITY_SIZE { fail .Short { need: CAPACITY_SIZE, got: raw.len() } }
+    if raw.len() < CAPACITY_MIN { fail .Short { need: CAPACITY_MIN, got: raw.len() } }
     Capacity16 {
         last_block: std.bytes.load_u64_be(raw, 0)
         block_bytes: std.bytes.load_u32_be(raw, 8)

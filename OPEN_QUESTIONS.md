@@ -58,6 +58,7 @@ calls the bytes after the normalized value, including `worst` and the raw value,
   decoder follows the standard layout, so fixed sense data captured under such a kernel is misleading.
 - Standard INQUIRY data whose own length is under 36 bytes, and a B1h page under 60 bytes, are rejected.
   Very old devices may send them.
+- READ CAPACITY(16) data may end after byte 15. The rest is reserved, and Linux 6.8 leaves it out for ATA drives.
 - `SpareWarningDiffers` takes the NVMe spare warning bit to be set exactly while the spare is below its threshold. A
   controller that keeps the bit set after a recovery would be listed as a conflict.
 - `NamespaceLargerThanDrive` compares NCAP times the block size, without metadata, with TNVMCAP.

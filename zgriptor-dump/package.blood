@@ -1,6 +1,6 @@
 Package {
     name: "zgriptor-dump"
-    version: "0.1.0"
+    version: "0.1.1"
     entry: "zgriptor_dump.main"
     deps: [Dep { name: "zgriptor", caps: [] }]
     test_deps: [Dep { name: "verify", source: .Blood }]

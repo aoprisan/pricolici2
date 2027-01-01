@@ -21,7 +21,7 @@ TYPE is one of:
   ata-thresholds   SMART READ THRESHOLDS (512 bytes)
   scsi-inquiry     standard INQUIRY data
   scsi-vpd         VPD page 00h, 80h, 83h or B1h
-  scsi-capacity    READ CAPACITY(16) data (32 bytes)
+  scsi-capacity    READ CAPACITY(16) data (32 bytes, or the first 16)
   scsi-sense       sense data, fixed or descriptor format
   scsi-sense-ata   the same, of an ATA PASS-THROUGH command
 

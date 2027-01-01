@@ -1,0 +1,8 @@
+zgriptor-fixture 1
+kind: emulated
+structure: scsi read capacity 16
+source: QEMU 8.2.2 ide-hd EMULATED-DISK, Linux 6.8.0-163, zmeu-info 0.1.0, scsi-read-capacity-16
+redacted: none
+size: 16
+
+0000: 00 00 00 00 00 00 7f ff 00 00 02 00 00 03 80 00

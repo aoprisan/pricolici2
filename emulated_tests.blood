@@ -65,6 +65,10 @@ test "emulated ATA drive behind the SAT layer of Linux" {
         let v = scsi.DeviceIdentification.decode(emulated("scsi-vpd-device-identification")?)?
         assert v.designators.len() == 3 && v.designators[2].kind is .Naa
         assert v.designators[2].data == [0x50, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07]
+        // 16 of the 32 bytes: Linux leaves out the reserved ones.
+        let c = scsi.Capacity16.decode(emulated("scsi-read-capacity-16-ata")?)?
+        assert c.last_block == 32767 && c.block_bytes == 512 && c.physical_exponent == 3
+        assert c.unmap_managed && !c.unmapped_reads_zero && c.lowest_aligned_block == 0
         // The command asked for log FEh, whose address goes in LBA bits 7:0.
         let raw = emulated("scsi-sense-fixed-ata")?
         assert scsi.Sense.decode(raw)?.ata is .None
