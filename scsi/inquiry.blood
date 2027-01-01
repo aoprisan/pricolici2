@@ -5,7 +5,7 @@
 /// found in at least two of the Linux kernel, sg3_utils and smartmontools. See
 /// OPEN_QUESTIONS.md. "Seagate" is the SCSI Commands Reference Manual, 100293068 Rev. L (2020-11),
 /// a vendor document that follows SPC-6 and SBC-4. All integers are big-endian.
-namespace pricolici.scsi
+namespace zgriptor.scsi
 
 /// Standard INQUIRY data: the part that every device must return.
 pub const INQUIRY_SIZE: u64 = 36
@@ -32,14 +32,14 @@ pub struct Inquiry {
     /// Byte 6 bit 6 (ENCSERV): it has an embedded enclosure service component.
     pub enclosure_services: bool
     /// Bytes 8 to 15 (T10 VENDOR IDENTIFICATION). A SAT layer says "ATA" here.
-    pub vendor: pricolici.RawText
+    pub vendor: zgriptor.RawText
     /// Bytes 16 to 31.
-    pub product: pricolici.RawText
+    pub product: zgriptor.RawText
     /// Bytes 32 to 35.
-    pub revision: pricolici.RawText
+    pub revision: zgriptor.RawText
 }
 
-pub fn Inquiry.decode(raw: [u8]) -> Inquiry fails { pricolici.DecodeError } {
+pub fn Inquiry.decode(raw: [u8]) -> Inquiry fails { zgriptor.DecodeError } {
     if raw.len() < INQUIRY_SIZE { fail .Short { need: INQUIRY_SIZE, got: raw.len() } }
     // The device may say that it filled less than the whole buffer.
     if raw[4].to_u64() + 5 < INQUIRY_SIZE { fail .BadLength { at: 4, declared: raw[4].to_u64() } }
@@ -52,15 +52,15 @@ pub fn Inquiry.decode(raw: [u8]) -> Inquiry fails { pricolici.DecodeError } {
         additional_length: raw[4]
         protect: raw[5] & 0x01 != 0
         enclosure_services: raw[6] & 0x40 != 0
-        vendor: pricolici.RawText { raw: raw[8..16].to_vec() }
-        product: pricolici.RawText { raw: raw[16..32].to_vec() }
-        revision: pricolici.RawText { raw: raw[32..36].to_vec() }
+        vendor: zgriptor.RawText { raw: raw[8..16].to_vec() }
+        product: zgriptor.RawText { raw: raw[16..32].to_vec() }
+        revision: zgriptor.RawText { raw: raw[32..36].to_vec() }
     }
 }
 
 /// Checks the 4-byte header of a VPD page, and returns where its contents end.
 /// Byte 1 is the page code, and bytes 2 and 3 are the number of bytes after the header.
-priv fn page_end(raw: [u8], code: u8) -> u64 fails { pricolici.DecodeError } {
+priv fn page_end(raw: [u8], code: u8) -> u64 fails { zgriptor.DecodeError } {
     if raw.len() < 4 { fail .Short { need: 4, got: raw.len() } }
     if raw[1] != code { fail .Mismatch { at: 1, want: code.to_u64(), got: raw[1].to_u64() } }
     let end = 4 + std.bytes.load_u16_be(raw, 2).to_u64()
@@ -75,7 +75,7 @@ pub struct SupportedPages {
     pub pages: Vec<u8>
 }
 
-pub fn SupportedPages.decode(raw: [u8]) -> SupportedPages fails { pricolici.DecodeError } {
+pub fn SupportedPages.decode(raw: [u8]) -> SupportedPages fails { zgriptor.DecodeError } {
     let end = page_end(raw, 0x00)?
     SupportedPages { pages: raw[4..end].to_vec() }
 }
@@ -91,12 +91,12 @@ pub fn SupportedPages.has(p: SupportedPages, code: u8) -> bool {
 @derive(Eq, Show)
 pub struct UnitSerial {
     /// Bytes 4 onwards (PRODUCT SERIAL NUMBER).
-    pub serial: pricolici.RawText
+    pub serial: zgriptor.RawText
 }
 
-pub fn UnitSerial.decode(raw: [u8]) -> UnitSerial fails { pricolici.DecodeError } {
+pub fn UnitSerial.decode(raw: [u8]) -> UnitSerial fails { zgriptor.DecodeError } {
     let end = page_end(raw, 0x80)?
-    UnitSerial { serial: pricolici.RawText { raw: raw[4..end].to_vec() } }
+    UnitSerial { serial: zgriptor.RawText { raw: raw[4..end].to_vec() } }
 }
 
 /// How a designator is written. SPC-3 Table 295, byte 0 bits 3:0; SNTL Table 6-5.
@@ -152,7 +152,7 @@ pub struct Designator {
     pub kind: DesignatorType
     /// Byte 0 bits 7:4, as sent. SPC-3 7.6.3.1: valid only if byte 1 bit 7 (PIV) is set and
     /// the association is a target port or a target device, and reserved otherwise.
-    pub protocol: pricolici.Reported<u8>
+    pub protocol: zgriptor.Reported<u8>
     /// Bytes 4 onwards, as many as byte 3 says.
     pub data: Vec<u8>
 }
@@ -161,7 +161,7 @@ pub struct Designator {
 @derive(Eq, Show)
 pub struct DeviceIdentification { pub designators: Vec<Designator> }
 
-pub fn DeviceIdentification.decode(raw: [u8]) -> DeviceIdentification fails { pricolici.DecodeError } {
+pub fn DeviceIdentification.decode(raw: [u8]) -> DeviceIdentification fails { zgriptor.DecodeError } {
     let end = page_end(raw, 0x83)?
     let designators: Vec<Designator> = []
     let at: u64 = 4
@@ -233,7 +233,7 @@ pub struct BlockCharacteristics {
     pub zoned: u8
 }
 
-pub fn BlockCharacteristics.decode(raw: [u8]) -> BlockCharacteristics fails { pricolici.DecodeError } {
+pub fn BlockCharacteristics.decode(raw: [u8]) -> BlockCharacteristics fails { zgriptor.DecodeError } {
     let end = page_end(raw, 0xb1)?
     // The page length is always 3Ch (T10/07-472r0 Table 131, SNTL Table 6-12).
     if end < 64 { fail .BadLength { at: 2, declared: end - 4 } }

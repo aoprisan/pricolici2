@@ -1,6 +1,6 @@
 /// Reader for the text fixtures under `fixtures/`; see `fixtures/README.md`.
 /// Test code only: it is not part of the library.
-namespace pricolici.fixture
+namespace zgriptor.fixture
 
 pub const MAX_SIZE: u64 = 1_048_576
 
@@ -33,8 +33,8 @@ priv fn parse_hex_u64(text: str, line: u64) -> u64 fails { BadFixture } {
 
 pub fn parse(text: str) -> Fixture fails { BadFixture } {
     let lines = text.lines()
-    if lines.len() == 0 || lines[0] != "pricolici-fixture 1" {
-        fail BadFixture { line: 1, why: "first line must be 'pricolici-fixture 1'" }
+    if lines.len() == 0 || lines[0] != "zgriptor-fixture 1" {
+        fail BadFixture { line: 1, why: "first line must be 'zgriptor-fixture 1'" }
     }
     let keys: Vec<str> = ["kind", "structure", "source", "redacted", "size"]
     let values: Vec<str> = []
@@ -107,7 +107,7 @@ pub fn load(path: str) -> Fixture needs { std.sys.Fs } fails { BadFixture, std.s
 }
 
 priv fn sample(kind: str, size: str, rows: str) -> str {
-    "pricolici-fixture 1\nkind: $kind\nstructure: demo\nsource: made up\nredacted: none\nsize: $size\n$rows"
+    "zgriptor-fixture 1\nkind: $kind\nstructure: demo\nsource: made up\nredacted: none\nsize: $size\n$rows"
 }
 
 priv fn why(text: str) -> str {
@@ -139,9 +139,9 @@ test "a synthetic fixture fills gaps with zero and a capture may not" {
 }
 
 test "rejects malformed fixtures" {
-    assert why("") == "1: first line must be 'pricolici-fixture 1'"
-    assert why("pricolici-fixture 1\nsize: 4\n") == "2: expected 'kind:'"
-    assert why("pricolici-fixture 1\nkind: synthetic\n") == "2: missing 'structure:'"
+    assert why("") == "1: first line must be 'zgriptor-fixture 1'"
+    assert why("zgriptor-fixture 1\nsize: 4\n") == "2: expected 'kind:'"
+    assert why("zgriptor-fixture 1\nkind: synthetic\n") == "2: missing 'structure:'"
     assert why(sample("real", "0", "")) == "6: kind must be synthetic, emulated or capture"
     assert why(sample("synthetic", "x", "")) == "6: bad size"
     assert why(sample("synthetic", "1048577", "")) == "6: size is over 1 MiB"

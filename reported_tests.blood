@@ -1,4 +1,4 @@
-namespace pricolici
+namespace zgriptor
 
 priv fn field(s: str) -> RawText { RawText { raw: std.bytes.of_str(s) } }
 

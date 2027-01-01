@@ -1,6 +1,6 @@
 /// Pure decoders for storage-protocol structures. Raw bytes in, typed values out.
 /// Nothing here performs I/O; the caller supplies every byte.
-namespace pricolici
+namespace zgriptor
 
 /// Why a buffer could not be decoded. Offsets and lengths are in bytes.
 ///

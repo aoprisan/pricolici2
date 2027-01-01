@@ -1,4 +1,4 @@
-namespace pricolici
+namespace zgriptor
 
 /// P(d) itself, factor by factor.
 priv fn miss(total: u64, sampled: u64, d: u64) -> f64 {

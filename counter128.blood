@@ -1,4 +1,4 @@
-namespace pricolici
+namespace zgriptor
 
 /// An unsigned 128-bit counter, `hi * 2^64 + lo`. Blood has no `u128`.
 ///

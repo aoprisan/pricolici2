@@ -1,4 +1,4 @@
-pricolici-fixture 1
+zgriptor-fixture 1
 kind: emulated
 structure: ata smart read thresholds
 source: QEMU 8.2.2 ide-hd, sg3_utils 1.46, sg_raw with ATA PASS-THROUGH(16)

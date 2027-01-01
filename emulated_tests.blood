@@ -1,4 +1,4 @@
-namespace pricolici
+namespace zgriptor
 
 /// Structures that QEMU's emulated drives sent, so bytes that nobody here made up. The expected
 /// values come from nvme-cli, smartctl, hdparm and sg3_utils, which read the same drives.

@@ -1,5 +1,5 @@
 /// The output tree, and its two renderings: indented text and JSON.
-namespace pricolici_dump
+namespace zgriptor_dump
 
 @derive(Eq, Show)
 pub enum Cell {
@@ -70,7 +70,7 @@ pub fn Doc.close(mut d: Doc) { d.depth -= 1 }
 /// A field that has no value, for one of the two reasons.
 pub fn Doc.missing(mut d: Doc, key: str, mark: Mark) { d.add(key, mark, .Leaf, .Flag(false)) }
 
-pub fn Doc.reported<T>(mut d: Doc, key: str, r: pricolici.Reported<T>, show: fn(T) -> Cell) {
+pub fn Doc.reported<T>(mut d: Doc, key: str, r: zgriptor.Reported<T>, show: fn(T) -> Cell) {
     match r {
         .Value(v) => d.add(key, .Reported, .Leaf, show(v))
         .NotReported => d.missing(key, .NotReported)
@@ -79,7 +79,7 @@ pub fn Doc.reported<T>(mut d: Doc, key: str, r: pricolici.Reported<T>, show: fn(
 }
 
 /// Text that is not printable is given as hex, marked as such.
-pub fn raw_text(t: pricolici.RawText) -> Cell {
+pub fn raw_text(t: zgriptor.RawText) -> Cell {
     match t.text() {
         .Some(s) => .Text(s)
         .None => .Text("hex:${std.enc.hex_str(t.raw)}")

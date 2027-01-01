@@ -1,4 +1,4 @@
-namespace pricolici.scsi
+namespace zgriptor.scsi
 
 /// `n` arbitrary bytes from one seed (splitmix64).
 priv fn noise(seed: u64, n: u64) -> Vec<u8> {
@@ -61,13 +61,13 @@ test "arbitrary bytes behind a valid header never trap" {
 
 test "standard INQUIRY" {
     provide { std.sys.SystemFs } {
-        let raw = pricolici.fixture.load("fixtures/scsi/inquiry.hex")?.bytes
+        let raw = zgriptor.fixture.load("fixtures/scsi/inquiry.hex")?.bytes
         let i = Inquiry.decode(raw)?
         assert i.qualifier == 0 && i.device_type == 0
         assert i.removable && i.protect && i.enclosure_services
         assert i.version == 6 && i.response_format == 2 && i.additional_length == 91
         assert i.vendor.text() == .Some("ATA")
-        assert i.product.text() == .Some("PRICOLICI SYNTH")
+        assert i.product.text() == .Some("ZGRIPTOR SYNTH")
         assert i.revision.text() == .Some("1.23")
         raw[0] = 0x7f
         let absent = Inquiry.decode(raw)?
@@ -80,17 +80,17 @@ test "standard INQUIRY" {
 
 test "VPD pages 00h, 80h and B1h" {
     provide { std.sys.SystemFs } {
-        let raw = pricolici.fixture.load("fixtures/scsi/vpd-supported-pages.hex")?.bytes
+        let raw = zgriptor.fixture.load("fixtures/scsi/vpd-supported-pages.hex")?.bytes
         let p = SupportedPages.decode(raw)?
         assert p.pages == [0x00, 0x80, 0x83, 0xb1]
         assert p.has(0x83) && !p.has(0xb0)
         assert (try UnitSerial.decode(raw)) == .Err(.Mismatch { at: 1, want: 0x80, got: 0 })
         raw[2] = 1
         assert (try SupportedPages.decode(raw)) == .Err(.Short { need: 264, got: 8 })
-        let s = UnitSerial.decode(pricolici.fixture.load("fixtures/scsi/vpd-unit-serial.hex")?.bytes)?
+        let s = UnitSerial.decode(zgriptor.fixture.load("fixtures/scsi/vpd-unit-serial.hex")?.bytes)?
         assert s.serial.text() == .Some("SYNTH-SCSI-001")
         assert s.serial.raw.len() == 20
-        let block = pricolici.fixture.load("fixtures/scsi/vpd-block-characteristics.hex")?.bytes
+        let block = zgriptor.fixture.load("fixtures/scsi/vpd-block-characteristics.hex")?.bytes
         let b = BlockCharacteristics.decode(block)?
         assert b.rotation == .Rpm(7200) && b.form_factor == 3 && b.zoned == 2
         for c in [(0u16, RotationRate.NotReported), (1u16, .NonRotating), (2u16, .Unknown(2)), (0x0400u16, .Unknown(0x0400)), (0x0401u16, .Rpm(0x0401)), (0xfffeu16, .Rpm(0xfffe)), (0xffffu16, .Unknown(0xffff))] {
@@ -105,7 +105,7 @@ test "VPD pages 00h, 80h and B1h" {
 
 test "device identification" {
     provide { std.sys.SystemFs } {
-        let raw = pricolici.fixture.load("fixtures/scsi/vpd-device-identification.hex")?.bytes
+        let raw = zgriptor.fixture.load("fixtures/scsi/vpd-device-identification.hex")?.bytes
         let d = DeviceIdentification.decode(raw)?.designators
         assert d.len() == 5
         assert d[0].kind is .VendorSpecific && d[0].code_set is .Ascii && d[0].data.len() == 20
@@ -134,7 +134,7 @@ test "device identification" {
 
 test "READ CAPACITY(16)" {
     provide { std.sys.SystemFs } {
-        let raw = pricolici.fixture.load("fixtures/scsi/read-capacity-16.hex")?.bytes
+        let raw = zgriptor.fixture.load("fixtures/scsi/read-capacity-16.hex")?.bytes
         let c = Capacity16.decode(raw)?
         assert c.last_block == 0x0102_0304_0506_0707
         assert c.blocks() == .Some(0x0102_0304_0506_0708)
@@ -143,7 +143,7 @@ test "READ CAPACITY(16)" {
         assert c.physical_exponent == 3
         assert c.unmap_managed && c.unmapped_reads_zero
         assert c.lowest_aligned_block == 0x0102
-        assert c.size_bytes() == .Some(pricolici.Counter128 { hi: 0x10, lo: 0x2030_4050_6070_8000 })
+        assert c.size_bytes() == .Some(zgriptor.Counter128 { hi: 0x10, lo: 0x2030_4050_6070_8000 })
         raw[9] = 0x01
         assert Capacity16.decode(raw)?.block_bytes == 0x0001_1000
         for i in 0..8 { raw[i] = 0xff }
@@ -154,7 +154,7 @@ test "READ CAPACITY(16)" {
 
 test "fixed sense data" {
     provide { std.sys.SystemFs } {
-        let raw = pricolici.fixture.load("fixtures/scsi/sense-fixed-progress.hex")?.bytes
+        let raw = zgriptor.fixture.load("fixtures/scsi/sense-fixed-progress.hex")?.bytes
         let s = Sense.decode(raw)?
         assert s.format is .Fixed && !s.deferred && !s.truncated
         assert s.key is .NotReady
@@ -184,7 +184,7 @@ test "fixed sense data" {
 
 test "ATA registers in fixed sense data" {
     provide { std.sys.SystemFs } {
-        let raw = pricolici.fixture.load("fixtures/scsi/sense-fixed-ata.hex")?.bytes
+        let raw = zgriptor.fixture.load("fixtures/scsi/sense-fixed-ata.hex")?.bytes
         let s = Sense.decode(raw)?
         let want = AtaRegisters { extend: true, error: 4, count: 7, lba: 0x33_2211, device: 0x40, status: 0x51, high_bytes_lost: true }
         assert s.ata == .Some(want)
@@ -196,7 +196,7 @@ test "ATA registers in fixed sense data" {
 
 test "descriptor sense data with an ATA Status Return" {
     provide { std.sys.SystemFs } {
-        let raw = pricolici.fixture.load("fixtures/scsi/sense-descriptor-ata.hex")?.bytes
+        let raw = zgriptor.fixture.load("fixtures/scsi/sense-descriptor-ata.hex")?.bytes
         let s = Sense.decode(raw)?
         assert s.format is .Descriptor && s.key is .RecoveredError
         assert s.asc == .Value(0) && s.ascq == .Value(0x1d)

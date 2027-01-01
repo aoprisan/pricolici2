@@ -4,7 +4,7 @@ Each fixture is a text file, so a diff shows exactly which bytes changed and whe
 `fixture_tests.blood` reads them. See `format/example.hex`.
 
 ```text
-pricolici-fixture 1
+zgriptor-fixture 1
 kind: synthetic
 structure: format example
 source: written by hand to show the file format

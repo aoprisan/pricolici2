@@ -1,4 +1,4 @@
-pricolici-fixture 1
+zgriptor-fixture 1
 kind: synthetic
 structure: ata smart thresholds
 source: hand-built from the ATA layout that smartmontools, hdparm and openSeaChest agree on

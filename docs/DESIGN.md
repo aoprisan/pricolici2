@@ -7,25 +7,25 @@ Everything below exists. The API is pre-alpha and may change.
 ```text
 workspace.blood          toolchain pin, the two members
 package.blood            library: caps: [], test_caps: [.Fs]
-lib.blood                pricolici: DecodeError
-counter128.blood         pricolici: Counter128
-reported.blood           pricolici: Reported<T>, RawText
-nvme/identify.blood      pricolici.nvme: IdentifyController
-nvme/namespace.blood     pricolici.nvme: IdentifyNamespace, LbaFormat
-nvme/smart.blood         pricolici.nvme: SmartLog
-nvme/sanitize.blood      pricolici.nvme: SanitizeStatus
-nvme/status.blood        pricolici.nvme: CompletionStatus
-ata/identify.blood       pricolici.ata: IdentifyDevice
-ata/smart.blood          pricolici.ata: SmartData, SmartThresholds
-ata/smart_names.blood    pricolici.ata: heuristic_attribute_name
-scsi/inquiry.blood       pricolici.scsi: Inquiry and the VPD pages
-scsi/capacity.blood      pricolici.scsi: Capacity16
-scsi/sense.blood         pricolici.scsi: Sense, AtaRegisters
-facts.blood              pricolici: DriveFacts
-conflicts.blood          pricolici: DriveFacts.conflicts
-differences.blood        pricolici: DriveFacts.differences
-sampling.blood           pricolici: leftover_limit, sample_size
-pricolici-dump/          separate member: the command line program
+lib.blood                zgriptor: DecodeError
+counter128.blood         zgriptor: Counter128
+reported.blood           zgriptor: Reported<T>, RawText
+nvme/identify.blood      zgriptor.nvme: IdentifyController
+nvme/namespace.blood     zgriptor.nvme: IdentifyNamespace, LbaFormat
+nvme/smart.blood         zgriptor.nvme: SmartLog
+nvme/sanitize.blood      zgriptor.nvme: SanitizeStatus
+nvme/status.blood        zgriptor.nvme: CompletionStatus
+ata/identify.blood       zgriptor.ata: IdentifyDevice
+ata/smart.blood          zgriptor.ata: SmartData, SmartThresholds
+ata/smart_names.blood    zgriptor.ata: heuristic_attribute_name
+scsi/inquiry.blood       zgriptor.scsi: Inquiry and the VPD pages
+scsi/capacity.blood      zgriptor.scsi: Capacity16
+scsi/sense.blood         zgriptor.scsi: Sense, AtaRegisters
+facts.blood              zgriptor: DriveFacts
+conflicts.blood          zgriptor: DriveFacts.conflicts
+differences.blood        zgriptor: DriveFacts.differences
+sampling.blood           zgriptor: leftover_limit, sample_size
+zgriptor-dump/           separate member: the command line program
 *_tests.blood            tests; the fixture reader is fixture_tests.blood
 fixtures/                text fixtures
 tools/emulated/          comparison with the reference tools on emulated drives
@@ -39,7 +39,7 @@ protocol namespace.
 Each structure has one entry point, and the caller names the structure because the bytes often do not:
 
 ```blood
-pub fn IdentifyController.decode(raw: [u8]) -> IdentifyController fails { pricolici.DecodeError }
+pub fn IdentifyController.decode(raw: [u8]) -> IdentifyController fails { zgriptor.DecodeError }
 ```
 
 - Trailing bytes are ignored, since transports pad.
@@ -55,7 +55,7 @@ pub fn IdentifyController.decode(raw: [u8]) -> IdentifyController fails { pricol
 ## DriveFacts
 
 ```blood
-let f = pricolici.DriveFacts.new()
+let f = zgriptor.DriveFacts.new()
 f.add_ata_identify(id)
 f.add_scsi_capacity(cap)
 ```
@@ -82,7 +82,7 @@ replacement follows the hypergeometric distribution. The function replaces it by
 better one and rounds up, so the result is never too small. The tests compare it with the exact distribution
 for every sample of up to 40 blocks, and for four large drives calculated separately.
 
-## pricolici-dump
+## zgriptor-dump
 
 It resolves the path, and refuses `/dev`, `/proc`, `/sys` and anything that is not a regular file before it
 opens anything. Files over 1 MiB are refused too. Exit status: 0 done, 1 bad input, 2 bad command line.

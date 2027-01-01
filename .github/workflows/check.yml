@@ -36,8 +36,8 @@ jobs:
         run: blood pkg fetch
       - name: Check, test, lint, purity
         run: just all
-      - name: Build pricolici-dump
-        run: blood build pricolici_dump.main -o pricolici-dump.out
+      - name: Build zgriptor-dump
+        run: blood build zgriptor_dump.main -o zgriptor-dump.out
 
   # Compares the decoders with nvme-cli, smartctl, hdparm and sg3_utils on drives that QEMU emulates.
   emulated:
@@ -61,10 +61,10 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Fetch the packages in package.lock
         run: blood pkg fetch
-      - name: Build pricolici-dump
-        run: blood build pricolici_dump.main -o pricolici-dump.out
+      - name: Build zgriptor-dump
+        run: blood build zgriptor_dump.main -o zgriptor-dump.out
       - name: Capture from emulated drives and compare
         run: |
           tools/emulated/build.sh "$RUNNER_TEMP/emulated"
           tools/emulated/run.sh "$RUNNER_TEMP/emulated"
-          python3 tools/emulated/compare.py ./pricolici-dump.out "$RUNNER_TEMP/emulated/out"
+          python3 tools/emulated/compare.py ./zgriptor-dump.out "$RUNNER_TEMP/emulated/out"

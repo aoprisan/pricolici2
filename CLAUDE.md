@@ -1,4 +1,4 @@
-# pricolici
+# zgriptor
 
 A Blood library of pure storage-protocol codecs: NVMe, ATA and SCSI/SAT. Raw bytes in, typed
 values out. It is the base for later drive diagnostics and erasure verification tools.
@@ -6,7 +6,7 @@ values out. It is the base for later drive diagnostics and erasure verification 
 ## Hard rules
 
 - The library does no I/O: no device access, ioctl, FFI, `std.Unsafe` or host capabilities. The only
-  exception is the separate `pricolici-dump` program, which reads saved files and refuses devices.
+  exception is the separate `zgriptor-dump` program, which reads saved files and refuses devices.
 - Decode and inspect only. Never write encoders for destructive commands (NVMe Format/Sanitize, ATA
   Security Erase/Sanitize, SCSI SANITIZE/FORMAT UNIT, TCG revert), not even as examples.
 - Never open anything under `/dev`. If a real capture is needed, give the maintainer the command to run.
@@ -36,9 +36,9 @@ values out. It is the base for later drive diagnostics and erasure verification 
 
 ## Code conventions
 
-- One namespace per protocol: `pricolici.nvme`, `pricolici.ata`, `pricolici.scsi`. Shared types are in
-  `pricolici`. No protocol namespace depends on another.
-- Entry points look like `T.decode(raw: [u8]) -> T fails { pricolici.DecodeError }`.
+- One namespace per protocol: `zgriptor.nvme`, `zgriptor.ata`, `zgriptor.scsi`. Shared types are in
+  `zgriptor`. No protocol namespace depends on another.
+- Entry points look like `T.decode(raw: [u8]) -> T fails { zgriptor.DecodeError }`.
 - Check a length before indexing, or read with `std.bytes.Reader`, whose methods return `Option`.
 - Integer arithmetic traps on overflow. Bound device values before calculating with them.
 - Tests go in `*_tests.blood`; the purity check skips those files.
@@ -56,7 +56,7 @@ values out. It is the base for later drive diagnostics and erasure verification 
 
 ## Phases
 
-All are done: 0 scaffold, 1 NVMe, 2 ATA, 3 SCSI/SAT, 4 `DriveFacts`, 5 `pricolici-dump`. Added since: emulated
+All are done: 0 scaffold, 1 NVMe, 2 ATA, 3 SCSI/SAT, 4 `DriveFacts`, 5 `zgriptor-dump`. Added since: emulated
 drives, conflicts and differences, `--explain`, sampling. A new or moved field also needs its line in
-`pricolici-dump/explain.blood`. The layout and API are in `docs/DESIGN.md`. Next: real captures, and the
+`zgriptor-dump/explain.blood`. The layout and API are in `docs/DESIGN.md`. Next: real captures, and the
 checks listed in `OPEN_QUESTIONS.md`.

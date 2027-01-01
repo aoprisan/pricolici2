@@ -1,8 +1,8 @@
 Package {
-    name: "pricolici-dump"
+    name: "zgriptor-dump"
     version: "0.1.0"
-    entry: "pricolici_dump.main"
-    deps: [Dep { name: "pricolici", caps: [] }]
+    entry: "zgriptor_dump.main"
+    deps: [Dep { name: "zgriptor", caps: [] }]
     test_deps: [Dep { name: "verify", source: .Blood }]
     caps: [.Fs, .Stdio, .Env]
 }

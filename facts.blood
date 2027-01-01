@@ -1,4 +1,4 @@
-namespace pricolici
+namespace zgriptor
 
 /// The structure that a fact was read from.
 @derive(Copy, Eq, Show)

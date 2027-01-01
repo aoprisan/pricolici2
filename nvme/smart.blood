@@ -1,4 +1,4 @@
-namespace pricolici.nvme
+namespace zgriptor.nvme
 
 /// Length of the SMART / Health Information log page (LID 02h). Base 2.4, Figure 213.
 pub const SMART_SIZE: u64 = 512
@@ -40,48 +40,48 @@ pub struct SmartLog {
     /// Byte 06 (EGCWS), all bits.
     pub endurance_group_warnings: u8
     /// Bytes 47:32 (DUR), in thousands of 512-byte units, rounded up. Zero means not reported.
-    pub data_units_read: pricolici.Reported<pricolici.Counter128>
+    pub data_units_read: zgriptor.Reported<zgriptor.Counter128>
     /// Bytes 63:48 (DUW), in thousands of 512-byte units, rounded up. Zero means not reported.
-    pub data_units_written: pricolici.Reported<pricolici.Counter128>
+    pub data_units_written: zgriptor.Reported<zgriptor.Counter128>
     /// Bytes 79:64 (HRC).
-    pub host_reads: pricolici.Counter128
+    pub host_reads: zgriptor.Counter128
     /// Bytes 95:80 (HWC).
-    pub host_writes: pricolici.Counter128
+    pub host_writes: zgriptor.Counter128
     /// Bytes 111:96 (CBT), in minutes.
-    pub busy_minutes: pricolici.Counter128
+    pub busy_minutes: zgriptor.Counter128
     /// Bytes 127:112 (PWRC).
-    pub power_cycles: pricolici.Counter128
+    pub power_cycles: zgriptor.Counter128
     /// Bytes 143:128 (POH).
-    pub power_on_hours: pricolici.Counter128
+    pub power_on_hours: zgriptor.Counter128
     /// Bytes 159:144 (UPL), called Unsafe Shutdowns in older revisions.
-    pub unexpected_power_losses: pricolici.Counter128
+    pub unexpected_power_losses: zgriptor.Counter128
     /// Bytes 175:160 (MDIE).
-    pub media_errors: pricolici.Counter128
+    pub media_errors: zgriptor.Counter128
     /// Bytes 191:176 (NEILE).
-    pub error_log_entries: pricolici.Counter128
+    pub error_log_entries: zgriptor.Counter128
     /// Bytes 195:192 (WCTT), in minutes. Always zero if the controller reports no thresholds.
     pub warning_temperature_minutes: u32
     /// Bytes 199:196 (CCTT), in minutes. Always zero if the controller reports no threshold.
     pub critical_temperature_minutes: u32
     /// Bytes 215:200 (TSEN1 to TSEN8), eight sensors in kelvins. Zero means not implemented.
     /// Layout of each: Base 2.4, Figure 214.
-    pub sensors: Vec<pricolici.Reported<u16>>
+    pub sensors: Vec<zgriptor.Reported<u16>>
     /// Bytes 219:216 (TMT1TC). Zero means either never or not implemented.
     pub thermal_1_transitions: u32
     /// Bytes 223:220 (TMT2TC). Zero means either never or not implemented.
     pub thermal_2_transitions: u32
     /// Bytes 239:232 (OLEC), in watt-hours. Zero means not reported.
-    pub lifetime_energy: pricolici.Reported<u64>
+    pub lifetime_energy: zgriptor.Reported<u64>
 }
 
-priv fn data_units(c: pricolici.Counter128) -> pricolici.Reported<pricolici.Counter128> {
+priv fn data_units(c: zgriptor.Counter128) -> zgriptor.Reported<zgriptor.Counter128> {
     if is_zero(c) { .NotReported } else { .Value(c) }
 }
 
-pub fn SmartLog.decode(raw: [u8]) -> SmartLog fails { pricolici.DecodeError } {
+pub fn SmartLog.decode(raw: [u8]) -> SmartLog fails { zgriptor.DecodeError } {
     if raw.len() < SMART_SIZE { fail .Short { need: SMART_SIZE, got: raw.len() } }
     let cw = raw[0].to_u64()
-    let sensors: Vec<pricolici.Reported<u16>> = []
+    let sensors: Vec<zgriptor.Reported<u16>> = []
     for i in 0..8 {
         let t = std.bytes.load_u16_le(raw, 200 + i * 2)
         sensors.push(if t == 0 { .Unsupported } else { .Value(t) })
@@ -90,13 +90,13 @@ pub fn SmartLog.decode(raw: [u8]) -> SmartLog fails { pricolici.DecodeError } {
     SmartLog {
         critical_warning: CriticalWarning {
             raw: raw[0]
-            spare_below_threshold: pricolici.has_bit(cw, 0)
-            temperature: pricolici.has_bit(cw, 1)
-            reliability_degraded: pricolici.has_bit(cw, 2)
-            media_read_only: pricolici.has_bit(cw, 3)
-            backup_failed: pricolici.has_bit(cw, 4)
-            persistent_memory_unreliable: pricolici.has_bit(cw, 5)
-            personality_indeterminate: pricolici.has_bit(cw, 6)
+            spare_below_threshold: zgriptor.has_bit(cw, 0)
+            temperature: zgriptor.has_bit(cw, 1)
+            reliability_degraded: zgriptor.has_bit(cw, 2)
+            media_read_only: zgriptor.has_bit(cw, 3)
+            backup_failed: zgriptor.has_bit(cw, 4)
+            persistent_memory_unreliable: zgriptor.has_bit(cw, 5)
+            personality_indeterminate: zgriptor.has_bit(cw, 6)
         }
         temperature: std.bytes.load_u16_le(raw, 1)
         available_spare: raw[3]

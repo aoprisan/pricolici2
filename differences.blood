@@ -1,4 +1,4 @@
-namespace pricolici
+namespace zgriptor
 
 @derive(Copy, Eq, Show)
 pub enum Topic {

@@ -1,4 +1,4 @@
-namespace pricolici
+namespace zgriptor
 
 priv fn supports(f: DriveFacts, m: EraseMethod) -> Option<Support> {
     for e in f.erase {
@@ -15,7 +15,7 @@ test "an NVMe drive" {
         f.add_nvme_smart(nvme.SmartLog.decode(fixture.load("fixtures/nvme/smart.hex")?.bytes)?)
         f.add_nvme_sanitize(nvme.SanitizeStatus.decode(fixture.load("fixtures/nvme/sanitize-completed.hex")?.bytes)?)
         let .Value(model) = f.model[0].value else { return assert false }
-        assert model.text() == .Some("PRICOLICI SYNTHETIC SSD")
+        assert model.text() == .Some("ZGRIPTOR SYNTHETIC SSD")
         assert f.model[0].source is .NvmeIdentifyController
         assert f.capacity_bytes.len() == 1
         assert f.capacity_bytes[0].value == .Value(Counter128 { hi: 0x10, lo: 0x2030_4050_6070_8000 })

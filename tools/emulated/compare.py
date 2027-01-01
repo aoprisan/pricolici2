@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Compares pricolici-dump with nvme-cli, smartctl, hdparm and sg3_utils on the captures of run.sh.
+"""Compares zgriptor-dump with nvme-cli, smartctl, hdparm and sg3_utils on the captures of run.sh.
 
 usage: compare.py DUMP_PROGRAM OUT_DIRECTORY
 
-Each check names the field, what pricolici says and what the reference tool says. Where the tools print
+Each check names the field, what zgriptor says and what the reference tool says. Where the tools print
 zero for "not reported", the expected value is None: that is this library's reading, and
 the comment at the check says why.
 """
@@ -22,7 +22,7 @@ def check(where, got, want):
     if got == want and type(got) is type(want):
         passed += 1
     else:
-        failed.append(f"{where}: pricolici {got!r}, reference {want!r}")
+        failed.append(f"{where}: zgriptor {got!r}, reference {want!r}")
 
 
 def dump(kind, name):

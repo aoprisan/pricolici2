@@ -1,4 +1,4 @@
-namespace pricolici.nvme
+namespace zgriptor.nvme
 
 /// How a format performs next to the namespace's others. NVM CS 1.3, Figure 125, bits 25:24 (RP).
 @derive(Copy, Eq, Show)
@@ -61,22 +61,22 @@ pub struct IdentifyNamespace {
     pub protection: ProtectionType
     /// Byte 32 (FPI): bit 7 says it is supported, bits 6:0 are the percentage left to format.
     /// Base 2.4, "I/O Command Set Independent Identify Namespace", byte 03.
-    pub format_percent_remaining: pricolici.Reported<u8>
+    pub format_percent_remaining: zgriptor.Reported<u8>
     /// Byte 33 bits 2:0 (DLFEAT.DRB).
     pub deallocated_read: DeallocatedRead
     /// Bytes 63:48 (NVMCAP), in bytes. Optional: zero is taken as not reported, because this
     /// structure does not say whether the controller supports the field.
-    pub allocated_bytes: pricolici.Reported<pricolici.Counter128>
+    pub allocated_bytes: zgriptor.Reported<zgriptor.Counter128>
     /// Bytes 119:104 (NGUID), 16 bytes, big-endian. All zero means not reported.
-    pub nguid: pricolici.Reported<Vec<u8>>
+    pub nguid: zgriptor.Reported<Vec<u8>>
     /// Bytes 127:120 (EUI64), 8 bytes, big-endian. All zero means not reported.
-    pub eui64: pricolici.Reported<Vec<u8>>
+    pub eui64: zgriptor.Reported<Vec<u8>>
     /// Bytes 383:128 (LBAF0 to LBAF63). There are NLBAF (byte 25) + 1 + NULBAF (byte 82)
     /// of them, at most 64.
     pub formats: Vec<LbaFormat>
 }
 
-priv fn identifier(raw: [u8]) -> pricolici.Reported<Vec<u8>> {
+priv fn identifier(raw: [u8]) -> zgriptor.Reported<Vec<u8>> {
     for b in raw {
         if b != 0 { return .Value(raw.to_vec()) }
     }
@@ -89,14 +89,14 @@ pub fn IdentifyNamespace.current_format(n: IdentifyNamespace) -> Option<LbaForma
 }
 
 /// The namespace size in bytes, or `.None` if the block size is unknown.
-pub fn IdentifyNamespace.size_bytes(n: IdentifyNamespace) -> Option<pricolici.Counter128> {
+pub fn IdentifyNamespace.size_bytes(n: IdentifyNamespace) -> Option<zgriptor.Counter128> {
     let format = n.current_format() ?? { return .None }
     let block = format.data_bytes() ?? { return .None }
     let wide = std.u64.mul_wide(n.size_blocks, block)
-    .Some(pricolici.Counter128 { lo: wide.lo, hi: wide.hi })
+    .Some(zgriptor.Counter128 { lo: wide.lo, hi: wide.hi })
 }
 
-pub fn IdentifyNamespace.decode(raw: [u8]) -> IdentifyNamespace fails { pricolici.DecodeError } {
+pub fn IdentifyNamespace.decode(raw: [u8]) -> IdentifyNamespace fails { zgriptor.DecodeError } {
     if raw.len() < IDENTIFY_SIZE { fail .Short { need: IDENTIFY_SIZE, got: raw.len() } }
     let declared = raw[25].to_u64() + 1 + raw[82].to_u64()
     let count = if declared > 64 { 64 } else { declared }

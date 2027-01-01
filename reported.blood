@@ -1,4 +1,4 @@
-namespace pricolici
+namespace zgriptor
 
 /// A value that a device may leave out. It keeps "zero", "not reported" and "unsupported" apart.
 @derive(Eq, Show)

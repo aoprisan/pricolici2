@@ -1,4 +1,4 @@
-pricolici-fixture 1
+zgriptor-fixture 1
 kind: emulated
 structure: nvme identify controller
 source: QEMU 8.2.2 nvme, nvme-cli 2.8, nvme id-ctrl -o binary

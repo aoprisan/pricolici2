@@ -12,7 +12,7 @@
 ///   that was only deallocated.
 ///
 /// So a small number here is not evidence that a drive was erased.
-namespace pricolici
+namespace zgriptor
 
 /// Rounds a calculated number of blocks up, with some room for rounding errors.
 priv fn whole_up(x: f64) -> u64 {
