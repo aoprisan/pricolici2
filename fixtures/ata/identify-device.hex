@@ -1,4 +1,4 @@
-pricolici-fixture 1
+zgriptor-fixture 1
 kind: synthetic
 structure: ata identify device
 source: hand-built from the ATA layout that smartmontools, hdparm and openSeaChest agree on
@@ -13,8 +13,8 @@ size: 512
 # words 23 to 26: firmware
 002e: 46 41 31 30 32 2e 20 33
 # words 27 to 46: model
-0036: 52 50 43 49 4c 4f 43 49 20 49 59 53 54 4e 45 48
-0046: 49 54 20 43 54 41 20 41 49 44 4b 53 20 20 20 20
+0036: 47 5a 49 52 54 50 52 4f 53 20 4e 59 48 54 54 45
+0046: 43 49 41 20 41 54 44 20 53 49 20 4b 20 20 20 20
 0056: 20 20 20 20 20 20 20 20
 # word 49: LBA and DMA
 0062: 00 03
@@ -65,4 +65,4 @@ size: 512
 # byte 510: checksum signature
 01fe: a5
 # byte 511: checksum
-01ff: 18
+01ff: 15

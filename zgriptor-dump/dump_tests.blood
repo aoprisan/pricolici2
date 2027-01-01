@@ -1,4 +1,4 @@
-namespace pricolici_dump
+namespace zgriptor_dump
 
 priv const TYPES: [str; 13] = ["nvme-id-ctrl", "nvme-id-ns", "nvme-smart", "nvme-sanitize", "nvme-completion", "ata-identify", "ata-smart", "ata-thresholds", "scsi-inquiry", "scsi-vpd", "scsi-capacity", "scsi-sense", "scsi-sense-ata"]
 
@@ -18,17 +18,17 @@ priv fn is_json(s: str) -> bool { (try std.json.decode<std.json.Value>(s)).is_ok
 
 test "enum values get stable names" {
     assert tag("SanitizeState.CompletedUnexpectedDeallocation") == "completed_unexpected_deallocation"
-    assert tag("${pricolici.nvme.SanitizeState.Unknown(5)}") == "unknown(5)"
-    assert tag("${pricolici.ata.RotationRate.Rpm(7200)}") == "rpm(7200)"
-    assert tag("${pricolici.nvme.ProtectionType.Type1}") == "type1"
+    assert tag("${zgriptor.nvme.SanitizeState.Unknown(5)}") == "unknown(5)"
+    assert tag("${zgriptor.ata.RotationRate.Rpm(7200)}") == "rpm(7200)"
+    assert tag("${zgriptor.nvme.ProtectionType.Type1}") == "type1"
 }
 
 test "both renderings keep the three states apart" {
     let d = Doc.new()
     d.text("a", "x \"y\"")
-    let zero: pricolici.Reported<u16> = .Value(0)
-    let none: pricolici.Reported<u16> = .NotReported
-    let lacks: pricolici.Reported<u16> = .Unsupported
+    let zero: zgriptor.Reported<u16> = .Value(0)
+    let none: zgriptor.Reported<u16> = .NotReported
+    let lacks: zgriptor.Reported<u16> = .Unsupported
     d.list("l")
     d.reported("", zero, { n => .Num(n.to_u64()) })
     d.reported("", none, { n => .Num(n.to_u64()) })

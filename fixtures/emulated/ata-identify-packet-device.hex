@@ -1,4 +1,4 @@
-pricolici-fixture 1
+zgriptor-fixture 1
 kind: emulated
 structure: ata identify packet device
 source: QEMU 8.2.2 ide-cd, sg3_utils 1.46, sg_sat_identify --packet --raw

@@ -1,4 +1,4 @@
-namespace pricolici_dump
+namespace zgriptor_dump
 
 priv const FIRST_SEED: u64 = 70
 

@@ -1,4 +1,4 @@
-pricolici-fixture 1
+zgriptor-fixture 1
 kind: synthetic
 structure: nvme identify controller
 source: hand-built from NVM Express Base Specification 2.4, Figure 338
@@ -13,8 +13,8 @@ size: 4096
 0004: 53 59 4e 54 48 2d 30 30 30 31 20 20 20 20 20 20
 0014: 20 20 20 20
 # MN
-0018: 50 52 49 43 4f 4c 49 43 49 20 53 59 4e 54 48 45
-0028: 54 49 43 20 53 53 44 20 20 20 20 20 20 20 20 20
+0018: 5a 47 52 49 50 54 4f 52 20 53 59 4e 54 48 45 54
+0028: 49 43 20 53 53 44 20 20 20 20 20 20 20 20 20 20
 0038: 20 20 20 20 20 20 20 20
 # FR
 0040: 46 57 31 2e 30 32 20 20

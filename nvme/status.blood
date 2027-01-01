@@ -1,4 +1,4 @@
-namespace pricolici.nvme
+namespace zgriptor.nvme
 
 /// Length of a completion queue entry (Base 2.4, section 4.2.1).
 pub const COMPLETION_SIZE: u64 = 16
@@ -56,14 +56,14 @@ pub fn CompletionStatus.from_status(status: u16) -> CompletionStatus {
         }
         code: (w & 0xff).to_u8()
         retry_delay: ((w >> 11) & 3).to_u8()
-        more: pricolici.has_bit(w, 13)
-        do_not_retry: pricolici.has_bit(w, 14)
+        more: zgriptor.has_bit(w, 13)
+        do_not_retry: zgriptor.has_bit(w, 14)
     }
 }
 
 /// Decodes the status of a whole 16-byte completion queue entry: Dword 3, bytes 15:12.
 /// Base 2.4, Figure 99.
-pub fn CompletionStatus.decode(raw: [u8]) -> CompletionStatus fails { pricolici.DecodeError } {
+pub fn CompletionStatus.decode(raw: [u8]) -> CompletionStatus fails { zgriptor.DecodeError } {
     if raw.len() < COMPLETION_SIZE { fail .Short { need: COMPLETION_SIZE, got: raw.len() } }
     CompletionStatus.from_status((std.bytes.load_u32_le(raw, 12) >> 17).to_u16())
 }

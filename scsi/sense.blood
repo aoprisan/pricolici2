@@ -1,4 +1,4 @@
-namespace pricolici.scsi
+namespace zgriptor.scsi
 
 /// Bytes that both sense formats need before anything else can be read.
 pub const SENSE_HEADER: u64 = 8
@@ -88,15 +88,15 @@ pub struct Sense {
     pub key: SenseKey
     /// ADDITIONAL SENSE CODE. Fixed byte 12; descriptor byte 2. Not reported if the
     /// fixed data ends before it.
-    pub asc: pricolici.Reported<u8>
+    pub asc: zgriptor.Reported<u8>
     /// ADDITIONAL SENSE CODE QUALIFIER. Fixed byte 13; descriptor byte 3.
-    pub ascq: pricolici.Reported<u8>
+    pub ascq: zgriptor.Reported<u8>
     /// INFORMATION, if its VALID bit is set. Fixed bytes 3 to 6 and byte 0 bit 7;
     /// descriptor type 00h, bytes 4 to 11 and byte 2 bit 7.
-    pub information: pricolici.Reported<u64>
+    pub information: zgriptor.Reported<u64>
     /// The three SENSE KEY SPECIFIC bytes (SPC-3 Tables 20 to 23), if the first has bit 7 (SKSV) set. Fixed bytes
     /// 15 to 17; descriptor type 02h, bytes 4 to 6.
-    pub key_specific: pricolici.Reported<KeySpecific>
+    pub key_specific: zgriptor.Reported<KeySpecific>
     /// Every descriptor, known or not. Always empty in fixed format.
     pub descriptors: Vec<SenseDescriptor>
     /// The registers from the first complete ATA Status Return descriptor. In fixed format, only if
@@ -175,10 +175,10 @@ priv fn decode_fixed(raw: [u8], end: u64, truncated: bool, pass_through: bool) -
     }
 }
 
-priv fn decode_descriptors(raw: [u8], end: u64, truncated: bool) -> Sense fails { pricolici.DecodeError } {
+priv fn decode_descriptors(raw: [u8], end: u64, truncated: bool) -> Sense fails { zgriptor.DecodeError } {
     let descriptors: Vec<SenseDescriptor> = []
-    let information: pricolici.Reported<u64> = .NotReported
-    let key_specific: pricolici.Reported<KeySpecific> = .NotReported
+    let information: zgriptor.Reported<u64> = .NotReported
+    let key_specific: zgriptor.Reported<KeySpecific> = .NotReported
     let ata: Option<AtaRegisters> = .None
     let at: u64 = SENSE_HEADER
     while at < end {
@@ -224,16 +224,16 @@ priv fn decode_descriptors(raw: [u8], end: u64, truncated: bool) -> Sense fails 
 ///
 /// In fixed format, `ata` is filled only for sense code 00h/1Dh. If the data answers an ATA
 /// PASS-THROUGH command, use `Sense.decode_pass_through`.
-pub fn Sense.decode(raw: [u8]) -> Sense fails { pricolici.DecodeError } { decode_as(raw, false)? }
+pub fn Sense.decode(raw: [u8]) -> Sense fails { zgriptor.DecodeError } { decode_as(raw, false)? }
 
 /// Decodes the sense data of an ATA PASS-THROUGH command. In fixed format the ATA registers are then in
 /// bytes 3 to 6 and 8 to 11 whatever the sense code is (T10/08-344r2 Table 109). Linux sends them so
 /// for a command that failed, with a code such as 00h/00h. Nothing in the bytes tells this
 /// apart from an ordinary error, so the caller must know which command was sent. A device that
 /// rejects the command itself (key ILLEGAL REQUEST) sends no registers, and `ata` is then meaningless.
-pub fn Sense.decode_pass_through(raw: [u8]) -> Sense fails { pricolici.DecodeError } { decode_as(raw, true)? }
+pub fn Sense.decode_pass_through(raw: [u8]) -> Sense fails { zgriptor.DecodeError } { decode_as(raw, true)? }
 
-priv fn decode_as(raw: [u8], pass_through: bool) -> Sense fails { pricolici.DecodeError } {
+priv fn decode_as(raw: [u8], pass_through: bool) -> Sense fails { zgriptor.DecodeError } {
     if raw.len() < SENSE_HEADER { fail .Short { need: SENSE_HEADER, got: raw.len() } }
     let code = raw[0] & 0x7f
     if code < 0x70 || code > 0x73 { fail .Mismatch { at: 0, want: 0x70, got: code.to_u64() } }

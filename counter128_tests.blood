@@ -1,4 +1,4 @@
-namespace pricolici
+namespace zgriptor
 
 /// A second, unrelated way to get the decimal text.
 priv fn decimal_oracle(c: Counter128) -> str {

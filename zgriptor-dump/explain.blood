@@ -1,5 +1,5 @@
 /// `--explain`: where in the file each printed value comes from.
-namespace pricolici_dump
+namespace zgriptor_dump
 
 /// One table for each type. A line is: field | where its value is | what else decides it | name in the
 /// specification. The first line of a table names the source of all of them.
@@ -332,7 +332,7 @@ priv fn parse_spans(text: str, place: Place, raw: [u8]) -> Vec<Span> fails { Bad
     for item in std.text.split(text, ",") {
         let s = std.text.trim(item)
         if s == "inuse" {
-            let n = pricolici.nvme.IdentifyNamespace.decode(raw) catch { _ => fail BadTable { line: s } }
+            let n = zgriptor.nvme.IdentifyNamespace.decode(raw) catch { _ => fail BadTable { line: s } }
             // A format past the end of the list has no size byte.
             if n.current_format() is .Some(_) {
                 let at = 130 + n.format_index.to_u64() * 4

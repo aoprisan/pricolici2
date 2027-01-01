@@ -1,4 +1,4 @@
-namespace pricolici.ata
+namespace zgriptor.ata
 
 /// Entries in each SMART table.
 pub const SMART_SLOTS: u64 = 30
@@ -134,7 +134,7 @@ pub struct SmartData {
     pub self_test: SelfTestStatus
     /// Byte 363 bits 3:0, in steps of 10 percent (ACS-3, 7.48.6.8). Reported only during a self-test, and
     /// if the value is not above 90.
-    pub self_test_percent_remaining: pricolici.Reported<u8>
+    pub self_test_percent_remaining: zgriptor.Reported<u8>
     /// Byte 367.
     pub offline_capability: OfflineCapability
     /// Bytes 368 and 369, all bits. ACS-3, 7.48.6.10.
@@ -147,11 +147,11 @@ pub struct SmartData {
     pub error_logging: bool
     /// Byte 372: how long to wait before asking for the result of a short self-test. The test can take several times
     /// longer (ACS-3, 7.48.6.11). Unsupported if there are no self-tests.
-    pub short_test_minutes: pricolici.Reported<u8>
+    pub short_test_minutes: zgriptor.Reported<u8>
     /// Byte 373, or bytes 375 and 376 if it is FFh: the same for an extended self-test.
-    pub extended_test_minutes: pricolici.Reported<u16>
+    pub extended_test_minutes: zgriptor.Reported<u16>
     /// Byte 374: the same for a conveyance self-test. Unsupported if there is none.
-    pub conveyance_test_minutes: pricolici.Reported<u8>
+    pub conveyance_test_minutes: zgriptor.Reported<u8>
     /// Byte 511: whether all 512 bytes add up to zero modulo 256.
     pub checksum_valid: bool
 }
@@ -208,7 +208,7 @@ priv fn self_test_status(code: u8) -> SelfTestStatus {
     }
 }
 
-pub fn SmartData.decode(raw: [u8]) -> SmartData fails { pricolici.DecodeError } {
+pub fn SmartData.decode(raw: [u8]) -> SmartData fails { zgriptor.DecodeError } {
     if raw.len() < SECTOR_SIZE { fail .Short { need: SECTOR_SIZE, got: raw.len() } }
     let attributes: Vec<SmartAttribute> = []
     for slot in 0..SMART_SLOTS {
@@ -253,7 +253,7 @@ pub fn SmartData.decode(raw: [u8]) -> SmartData fails { pricolici.DecodeError } 
     }
 }
 
-pub fn SmartThresholds.decode(raw: [u8]) -> SmartThresholds fails { pricolici.DecodeError } {
+pub fn SmartThresholds.decode(raw: [u8]) -> SmartThresholds fails { zgriptor.DecodeError } {
     if raw.len() < SECTOR_SIZE { fail .Short { need: SECTOR_SIZE, got: raw.len() } }
     let thresholds: Vec<SmartThreshold> = []
     for slot in 0..SMART_SLOTS {

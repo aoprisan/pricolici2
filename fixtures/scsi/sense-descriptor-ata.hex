@@ -1,4 +1,4 @@
-pricolici-fixture 1
+zgriptor-fixture 1
 kind: synthetic
 structure: scsi sense
 source: hand-built from the SPC-4, SBC-3 and SAT-3 layouts that the Linux kernel, sg3_utils and smartmontools agree on

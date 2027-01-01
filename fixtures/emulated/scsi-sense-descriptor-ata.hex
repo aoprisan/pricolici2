@@ -1,4 +1,4 @@
-pricolici-fixture 1
+zgriptor-fixture 1
 kind: emulated
 structure: scsi sense data
 source: QEMU 8.2.2 ide-hd behind Linux 6.8 libata, sg3_utils 1.46, sg_raw -vvv, SMART RETURN STATUS

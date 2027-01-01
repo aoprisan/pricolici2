@@ -1,6 +1,6 @@
-namespace pricolici.nvme
+namespace zgriptor.nvme
 
-priv fn c128(hi: u64, lo: u64) -> pricolici.Counter128 { pricolici.Counter128 { lo, hi } }
+priv fn c128(hi: u64, lo: u64) -> zgriptor.Counter128 { zgriptor.Counter128 { lo, hi } }
 
 /// `n` arbitrary bytes from one seed (splitmix64).
 priv fn noise(seed: u64, n: u64) -> Vec<u8> {
@@ -61,12 +61,12 @@ test "short input says how much was needed" {
 
 test "Identify Controller fields" {
     provide { std.sys.SystemFs } {
-        let c = IdentifyController.decode(pricolici.fixture.load("fixtures/nvme/identify-controller.hex")?.bytes)?
+        let c = IdentifyController.decode(zgriptor.fixture.load("fixtures/nvme/identify-controller.hex")?.bytes)?
         assert c.vendor_id == 0x1234
         assert c.subsystem_vendor_id == 0x5678
         assert c.serial.text() == .Some("SYNTH-0001")
         assert c.serial.raw.len() == 20
-        assert c.model.text() == .Some("PRICOLICI SYNTHETIC SSD")
+        assert c.model.text() == .Some("ZGRIPTOR SYNTHETIC SSD")
         assert c.model.raw.len() == 40
         assert c.firmware.text() == .Some("FW1.02")
         assert c.controller_id == 0x0102
@@ -142,7 +142,7 @@ test "each sanitize capability bit is read on its own" {
 
 test "Identify Namespace fields" {
     provide { std.sys.SystemFs } {
-        let n = IdentifyNamespace.decode(pricolici.fixture.load("fixtures/nvme/identify-namespace.hex")?.bytes)?
+        let n = IdentifyNamespace.decode(zgriptor.fixture.load("fixtures/nvme/identify-namespace.hex")?.bytes)?
         assert n.size_blocks == 0x0102_0304_0506_0708
         assert n.capacity_blocks == 0x1112_1314_1516_1718
         assert n.used_blocks == 0x2122_2324_2526_2728
@@ -194,7 +194,7 @@ test "LBA format edge cases" {
 
 test "SMART log fields" {
     provide { std.sys.SystemFs } {
-        let s = SmartLog.decode(pricolici.fixture.load("fixtures/nvme/smart.hex")?.bytes)?
+        let s = SmartLog.decode(zgriptor.fixture.load("fixtures/nvme/smart.hex")?.bytes)?
         let w = s.critical_warning
         assert w.raw == 0x5d
         assert w.spare_below_threshold && w.reliability_degraded && w.media_read_only
@@ -234,7 +234,7 @@ test "SMART log fields" {
 
 test "sanitize in progress, with estimates" {
     provide { std.sys.SystemFs } {
-        let raw = pricolici.fixture.load("fixtures/nvme/sanitize-in-progress.hex")?.bytes
+        let raw = zgriptor.fixture.load("fixtures/nvme/sanitize-in-progress.hex")?.bytes
         let s = SanitizeStatus.decode(raw)?
         assert s.state is .InProgress
         assert s.progress == .Value(0x4000)
@@ -258,16 +258,16 @@ test "sanitize in progress, with estimates" {
 
 test "completed and completed with unexpected deallocation stay distinct" {
     provide { std.sys.SystemFs } {
-        let a = SanitizeStatus.decode(pricolici.fixture.load("fixtures/nvme/sanitize-completed.hex")?.bytes)?
+        let a = SanitizeStatus.decode(zgriptor.fixture.load("fixtures/nvme/sanitize-completed.hex")?.bytes)?
         assert a.state is .Completed
         assert a.global_data_erased && a.purged
         assert !a.verification_canceled && !a.namespace_data_erased
         assert a.progress is .NotReported
-        let b = SanitizeStatus.decode(pricolici.fixture.load("fixtures/nvme/sanitize-completed-unexpected-deallocation.hex")?.bytes)?
+        let b = SanitizeStatus.decode(zgriptor.fixture.load("fixtures/nvme/sanitize-completed-unexpected-deallocation.hex")?.bytes)?
         assert b.state is .CompletedUnexpectedDeallocation
         assert b.overwrite_passes == 3
         assert !b.global_data_erased
-        let f = SanitizeStatus.decode(pricolici.fixture.load("fixtures/nvme/sanitize-failed.hex")?.bytes)?
+        let f = SanitizeStatus.decode(zgriptor.fixture.load("fixtures/nvme/sanitize-failed.hex")?.bytes)?
         assert f.state is .Failed && f.verification_canceled
         assert f.phase is .RestrictedFailure
         assert f.failed_phase is .UnrestrictedFailure

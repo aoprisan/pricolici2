@@ -1,4 +1,4 @@
-pricolici-fixture 1
+zgriptor-fixture 1
 kind: synthetic
 structure: scsi standard inquiry
 source: hand-built from the SPC-4, SBC-3 and SAT-3 layouts that the Linux kernel, sg3_utils and smartmontools agree on
@@ -10,6 +10,6 @@ size: 96
 # vendor
 0008: 41 54 41 20 20 20 20 20
 # product
-0010: 50 52 49 43 4f 4c 49 43 49 20 53 59 4e 54 48 20
+0010: 5a 47 52 49 50 54 4f 52 20 53 59 4e 54 48 20 20
 # revision
 0020: 31 2e 32 33

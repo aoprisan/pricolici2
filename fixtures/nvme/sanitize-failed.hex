@@ -1,4 +1,4 @@
-pricolici-fixture 1
+zgriptor-fixture 1
 kind: synthetic
 structure: nvme sanitize status log
 source: hand-built from NVM Express Base Specification 2.4, Figure 312

@@ -3,7 +3,7 @@
 /// The bits that ACS-3 only calls obsolete are listed in the Western Digital Ultrastar DC HC550
 /// SATA specification, Revision 1.7, Tables 119 to 128 ("HC550").
 /// ACS-4 and later were not read. See OPEN_QUESTIONS.md.
-namespace pricolici.ata
+namespace zgriptor.ata
 
 /// Length of IDENTIFY DEVICE data and of the SMART structures: one 512-byte block.
 pub const SECTOR_SIZE: u64 = 512
@@ -82,9 +82,9 @@ pub struct Security {
     /// Bit 8: the master password capability is Maximum, not High.
     pub level_maximum: bool
     /// Word 89, as `erase_time` reads it.
-    pub erase_time: pricolici.Reported<EraseTime>
+    pub erase_time: zgriptor.Reported<EraseTime>
     /// Word 90, as `erase_time` reads it.
-    pub enhanced_erase_time: pricolici.Reported<EraseTime>
+    pub enhanced_erase_time: zgriptor.Reported<EraseTime>
 }
 
 /// Sanitize Device feature set. ACS-3, Table 45, word 59.
@@ -115,34 +115,34 @@ pub struct IdentifyDevice {
     /// other field may then be missing, and "unsupported" means nothing.
     pub incomplete: bool
     /// Words 10 to 19. As with all ATA strings, the bytes of each word are swapped back.
-    pub serial: pricolici.RawText
+    pub serial: zgriptor.RawText
     /// Words 23 to 26.
-    pub firmware: pricolici.RawText
+    pub firmware: zgriptor.RawText
     /// Words 27 to 46.
-    pub model: pricolici.RawText
+    pub model: zgriptor.RawText
     /// Words 60 and 61: addressable sectors for 28-bit commands.
     /// Unsupported if word 49 bit 9 (LBA) is clear, or not reported if word 83 is not valid either.
-    pub sectors_28: pricolici.Reported<u32>
+    pub sectors_28: zgriptor.Reported<u32>
     /// Words 100 to 103: addressable sectors for 48-bit commands. Unsupported if
     /// word 83 bit 10 is clear.
-    pub sectors_48: pricolici.Reported<u64>
+    pub sectors_48: zgriptor.Reported<u64>
     /// Words 230 to 233: extended number of addressable sectors. Unsupported if word 69
     /// bit 3 is clear and word 83 is valid.
-    pub sectors_extended: pricolici.Reported<u64>
+    pub sectors_extended: zgriptor.Reported<u64>
     /// Words 117 and 118, which count 16-bit words, if word 106 bit 12 is set. Otherwise 512.
     /// Not reported only if that size is zero.
-    pub logical_sector_bytes: pricolici.Reported<u64>
+    pub logical_sector_bytes: zgriptor.Reported<u64>
     /// The logical size times two to the power of word 106 bits 3:0, if bit 13 is set.
-    pub physical_sector_bytes: pricolici.Reported<u64>
+    pub physical_sector_bytes: zgriptor.Reported<u64>
     /// Word 217.
     pub rotation: RotationRate
     /// Words 128, 89 and 90. Unsupported if word 128 bit 0 is clear and word 83 is
     /// valid.
-    pub security: pricolici.Reported<Security>
+    pub security: zgriptor.Reported<Security>
     /// Words 82 and 85, bit 1: a second copy of the "supported" and "enabled" bits of word 128.
     pub security_feature: Feature
     /// Word 59. Unsupported if bit 12 is clear and word 83 is valid.
-    pub sanitize: pricolici.Reported<SanitizeSupport>
+    pub sanitize: zgriptor.Reported<SanitizeSupport>
     /// SMART: words 82 and 85, bit 0.
     pub smart: Feature
     /// Host Protected Area: words 82 and 85, bit 10. Obsolete in ACS-3; listed in HC550.
@@ -156,7 +156,7 @@ pub struct IdentifyDevice {
     /// Word 169 bit 0: the TRIM function of DATA SET MANAGEMENT.
     pub trim: bool
     /// Words 108 to 111, with word 108 the most significant. Reported if word 87 bit 8 is set.
-    pub world_wide_name: pricolici.Reported<u64>
+    pub world_wide_name: zgriptor.Reported<u64>
     /// Word 255.
     pub checksum: Checksum
 }
@@ -165,19 +165,19 @@ priv fn word(raw: [u8], n: u64) -> u16 { std.bytes.load_u16_le(raw, n * 2) }
 
 priv fn quad(raw: [u8], n: u64) -> u64 { std.bytes.load_u64_le(raw, n * 2) }
 
-priv fn bit(w: u16, n: u64) -> bool { pricolici.has_bit(w.to_u64(), n) }
+priv fn bit(w: u16, n: u64) -> bool { zgriptor.has_bit(w.to_u64(), n) }
 
 /// Bits 15:14 are 01b in a word that is valid.
 priv fn marked_valid(w: u16) -> bool { w >> 14 == 1 }
 
 /// Words `from` to `to`, not including `to`, with the bytes of each word swapped.
-priv fn ata_string(raw: [u8], from: u64, to: u64) -> pricolici.RawText {
+priv fn ata_string(raw: [u8], from: u64, to: u64) -> zgriptor.RawText {
     let out: Vec<u8> = []
     for n in from..to {
         out.push(raw[n * 2 + 1])
         out.push(raw[n * 2])
     }
-    pricolici.RawText { raw: out }
+    zgriptor.RawText { raw: out }
 }
 
 /// Sum of a 512-byte block modulo 256. Zero means that its checksum is right.
@@ -190,7 +190,7 @@ priv fn block_sum(raw: [u8]) -> u8 {
 /// ACS-3, Table 45, words 89 and 90, and Tables A.40 to A.43. If bit 15 is set, bits 14:0 hold
 /// the time; otherwise bits 7:0 do. The unit is two minutes, zero means not specified, and the
 /// largest value means longer than the one before it.
-pub fn erase_time(w: u16) -> pricolici.Reported<EraseTime> {
+pub fn erase_time(w: u16) -> zgriptor.Reported<EraseTime> {
     let long = bit(w, 15)
     let n = if long { (w & 0x7fff).to_u32() } else { (w & 0xff).to_u32() }
     let top: u32 = if long { 0x7fff } else { 0xff }
@@ -208,9 +208,9 @@ priv fn two_bits(valid: bool, supported: bool, enabled_valid: bool, enabled: boo
 priv fn one_bit(valid: bool, supported: bool) -> Feature { two_bits(valid, supported, false, false) }
 
 /// What a clear "supported" bit means.
-priv fn lacking<T>(valid: bool) -> pricolici.Reported<T> { if valid { .Unsupported } else { .NotReported } }
+priv fn lacking<T>(valid: bool) -> zgriptor.Reported<T> { if valid { .Unsupported } else { .NotReported } }
 
-priv fn security(raw: [u8]) -> pricolici.Reported<Security> {
+priv fn security(raw: [u8]) -> zgriptor.Reported<Security> {
     let w = word(raw, 128)
     if w == 0xffff { return .NotReported }
     if !bit(w, 0) { return lacking(marked_valid(word(raw, 83))) }
@@ -227,7 +227,7 @@ priv fn security(raw: [u8]) -> pricolici.Reported<Security> {
     })
 }
 
-priv fn sanitize(w: u16, valid: bool) -> pricolici.Reported<SanitizeSupport> {
+priv fn sanitize(w: u16, valid: bool) -> zgriptor.Reported<SanitizeSupport> {
     if w == 0xffff { return .NotReported }
     if !bit(w, 12) { return lacking(valid) }
     .Value(SanitizeSupport {
@@ -239,7 +239,7 @@ priv fn sanitize(w: u16, valid: bool) -> pricolici.Reported<SanitizeSupport> {
     })
 }
 
-pub fn IdentifyDevice.decode(raw: [u8]) -> IdentifyDevice fails { pricolici.DecodeError } {
+pub fn IdentifyDevice.decode(raw: [u8]) -> IdentifyDevice fails { zgriptor.DecodeError } {
     if raw.len() < SECTOR_SIZE { fail .Short { need: SECTOR_SIZE, got: raw.len() } }
     let w0 = word(raw, 0)
     let w2 = word(raw, 2)
@@ -300,9 +300,9 @@ pub fn IdentifyDevice.sectors(d: IdentifyDevice) -> Option<u64> {
 }
 
 /// `sectors` times the logical sector size, in bytes.
-pub fn IdentifyDevice.size_bytes(d: IdentifyDevice) -> Option<pricolici.Counter128> {
+pub fn IdentifyDevice.size_bytes(d: IdentifyDevice) -> Option<zgriptor.Counter128> {
     let count = d.sectors() ?? { return .None }
     let .Value(size) = d.logical_sector_bytes else { return .None }
     let wide = std.u64.mul_wide(count, size)
-    .Some(pricolici.Counter128 { lo: wide.lo, hi: wide.hi })
+    .Some(zgriptor.Counter128 { lo: wide.lo, hi: wide.hi })
 }

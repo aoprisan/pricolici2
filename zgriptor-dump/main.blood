@@ -1,9 +1,9 @@
-namespace pricolici_dump
+namespace zgriptor_dump
 
-priv const USAGE: str = "usage: pricolici-dump [--json] [--explain] TYPE FILE
-       pricolici-dump [--json] facts TYPE=FILE...
-       pricolici-dump [--json] compare TYPE=FILE... -- TYPE=FILE...
-       pricolici-dump [--json] sample BLOCKS READ [ONE_IN]
+priv const USAGE: str = "usage: zgriptor-dump [--json] [--explain] TYPE FILE
+       zgriptor-dump [--json] facts TYPE=FILE...
+       zgriptor-dump [--json] compare TYPE=FILE... -- TYPE=FILE...
+       zgriptor-dump [--json] sample BLOCKS READ [ONE_IN]
 
 Decodes a saved binary file and prints it as text, or as JSON with --json.
 It never opens a device. With --explain, every value comes with its place in
@@ -71,7 +71,7 @@ priv fn read_saved(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Fault } {
     }
 }
 
-pub fn explain(e: pricolici.DecodeError) -> str {
+pub fn explain(e: zgriptor.DecodeError) -> str {
     match e {
         .Short { need, got } => "too short: needs $need bytes, got $got"
         .Mismatch { at, want, got } => "byte $at should be 0x${std.enc.hex_str([want.to_u8()])}, is 0x${std.enc.hex_str([got.to_u8()])}"
@@ -80,33 +80,33 @@ pub fn explain(e: pricolici.DecodeError) -> str {
 }
 
 /// Decodes `raw` as the structure that `kind` names.
-pub fn dump_one(kind: str, raw: [u8]) -> Doc fails { pricolici.DecodeError, Fault } {
+pub fn dump_one(kind: str, raw: [u8]) -> Doc fails { zgriptor.DecodeError, Fault } {
     let d = Doc.new()
     d.text("structure", kind)
     match kind {
-        "nvme-id-ctrl" => dump_nvme_controller(mut d, pricolici.nvme.IdentifyController.decode(raw)?)
-        "nvme-id-ns" => dump_nvme_namespace(mut d, pricolici.nvme.IdentifyNamespace.decode(raw)?)
-        "nvme-smart" => dump_nvme_smart(mut d, pricolici.nvme.SmartLog.decode(raw)?)
-        "nvme-sanitize" => dump_nvme_sanitize(mut d, pricolici.nvme.SanitizeStatus.decode(raw)?)
-        "nvme-completion" => dump_nvme_completion(mut d, pricolici.nvme.CompletionStatus.decode(raw)?)
-        "ata-identify" => dump_ata_identify(mut d, pricolici.ata.IdentifyDevice.decode(raw)?)
-        "ata-smart" => dump_ata_smart(mut d, pricolici.ata.SmartData.decode(raw)?)
-        "ata-thresholds" => dump_ata_thresholds(mut d, pricolici.ata.SmartThresholds.decode(raw)?)
-        "scsi-inquiry" => dump_scsi_inquiry(mut d, pricolici.scsi.Inquiry.decode(raw)?)
+        "nvme-id-ctrl" => dump_nvme_controller(mut d, zgriptor.nvme.IdentifyController.decode(raw)?)
+        "nvme-id-ns" => dump_nvme_namespace(mut d, zgriptor.nvme.IdentifyNamespace.decode(raw)?)
+        "nvme-smart" => dump_nvme_smart(mut d, zgriptor.nvme.SmartLog.decode(raw)?)
+        "nvme-sanitize" => dump_nvme_sanitize(mut d, zgriptor.nvme.SanitizeStatus.decode(raw)?)
+        "nvme-completion" => dump_nvme_completion(mut d, zgriptor.nvme.CompletionStatus.decode(raw)?)
+        "ata-identify" => dump_ata_identify(mut d, zgriptor.ata.IdentifyDevice.decode(raw)?)
+        "ata-smart" => dump_ata_smart(mut d, zgriptor.ata.SmartData.decode(raw)?)
+        "ata-thresholds" => dump_ata_thresholds(mut d, zgriptor.ata.SmartThresholds.decode(raw)?)
+        "scsi-inquiry" => dump_scsi_inquiry(mut d, zgriptor.scsi.Inquiry.decode(raw)?)
         "scsi-vpd" => {
-            if raw.len() < 4 { fail pricolici.DecodeError.Short { need: 4, got: raw.len() } }
+            if raw.len() < 4 { fail zgriptor.DecodeError.Short { need: 4, got: raw.len() } }
             d.text("page", hex(raw[1].to_u64(), 2))
             match raw[1] {
-                0x00 => dump_scsi_pages(mut d, pricolici.scsi.SupportedPages.decode(raw)?)
-                0x80 => d.leaf("serial", raw_text(pricolici.scsi.UnitSerial.decode(raw)?.serial))
-                0x83 => dump_scsi_identification(mut d, pricolici.scsi.DeviceIdentification.decode(raw)?)
-                0xb1 => dump_scsi_characteristics(mut d, pricolici.scsi.BlockCharacteristics.decode(raw)?)
+                0x00 => dump_scsi_pages(mut d, zgriptor.scsi.SupportedPages.decode(raw)?)
+                0x80 => d.leaf("serial", raw_text(zgriptor.scsi.UnitSerial.decode(raw)?.serial))
+                0x83 => dump_scsi_identification(mut d, zgriptor.scsi.DeviceIdentification.decode(raw)?)
+                0xb1 => dump_scsi_characteristics(mut d, zgriptor.scsi.BlockCharacteristics.decode(raw)?)
                 n => fail fault("VPD page 0x${std.enc.hex_str([n])} has no decoder")
             }
         }
-        "scsi-capacity" => dump_scsi_capacity(mut d, pricolici.scsi.Capacity16.decode(raw)?)
-        "scsi-sense" => dump_scsi_sense(mut d, pricolici.scsi.Sense.decode(raw)?)
-        "scsi-sense-ata" => dump_scsi_sense(mut d, pricolici.scsi.Sense.decode_pass_through(raw)?)
+        "scsi-capacity" => dump_scsi_capacity(mut d, zgriptor.scsi.Capacity16.decode(raw)?)
+        "scsi-sense" => dump_scsi_sense(mut d, zgriptor.scsi.Sense.decode(raw)?)
+        "scsi-sense-ata" => dump_scsi_sense(mut d, zgriptor.scsi.Sense.decode_pass_through(raw)?)
         _ => fail Fault { msg: "unknown type: $kind", usage: true }
     }
     d
@@ -116,36 +116,36 @@ pub fn dump_one(kind: str, raw: [u8]) -> Doc fails { pricolici.DecodeError, Faul
 @derive(Eq, Show)
 pub struct Part { pub kind: str, pub raw: Vec<u8> }
 
-priv fn add_part(mut f: pricolici.DriveFacts, kind: str, raw: [u8]) fails { pricolici.DecodeError, Fault } {
+priv fn add_part(mut f: zgriptor.DriveFacts, kind: str, raw: [u8]) fails { zgriptor.DecodeError, Fault } {
     match kind {
-        "nvme-id-ctrl" => f.add_nvme_controller(pricolici.nvme.IdentifyController.decode(raw)?)
-        "nvme-id-ns" => f.add_nvme_namespace(pricolici.nvme.IdentifyNamespace.decode(raw)?)
-        "nvme-smart" => f.add_nvme_smart(pricolici.nvme.SmartLog.decode(raw)?)
-        "nvme-sanitize" => f.add_nvme_sanitize(pricolici.nvme.SanitizeStatus.decode(raw)?)
-        "ata-identify" => f.add_ata_identify(pricolici.ata.IdentifyDevice.decode(raw)?)
-        "scsi-inquiry" => f.add_scsi_inquiry(pricolici.scsi.Inquiry.decode(raw)?)
+        "nvme-id-ctrl" => f.add_nvme_controller(zgriptor.nvme.IdentifyController.decode(raw)?)
+        "nvme-id-ns" => f.add_nvme_namespace(zgriptor.nvme.IdentifyNamespace.decode(raw)?)
+        "nvme-smart" => f.add_nvme_smart(zgriptor.nvme.SmartLog.decode(raw)?)
+        "nvme-sanitize" => f.add_nvme_sanitize(zgriptor.nvme.SanitizeStatus.decode(raw)?)
+        "ata-identify" => f.add_ata_identify(zgriptor.ata.IdentifyDevice.decode(raw)?)
+        "scsi-inquiry" => f.add_scsi_inquiry(zgriptor.scsi.Inquiry.decode(raw)?)
         "scsi-vpd" => {
-            if raw.len() < 4 { fail pricolici.DecodeError.Short { need: 4, got: raw.len() } }
+            if raw.len() < 4 { fail zgriptor.DecodeError.Short { need: 4, got: raw.len() } }
             match raw[1] {
-                0x80 => f.add_scsi_serial(pricolici.scsi.UnitSerial.decode(raw)?)
-                0x83 => f.add_scsi_identification(pricolici.scsi.DeviceIdentification.decode(raw)?)
-                0xb1 => f.add_scsi_block_characteristics(pricolici.scsi.BlockCharacteristics.decode(raw)?)
+                0x80 => f.add_scsi_serial(zgriptor.scsi.UnitSerial.decode(raw)?)
+                0x83 => f.add_scsi_identification(zgriptor.scsi.DeviceIdentification.decode(raw)?)
+                0xb1 => f.add_scsi_block_characteristics(zgriptor.scsi.BlockCharacteristics.decode(raw)?)
                 n => fail fault("VPD page 0x${std.enc.hex_str([n])} holds no facts")
             }
         }
-        "scsi-capacity" => f.add_scsi_capacity(pricolici.scsi.Capacity16.decode(raw)?)
+        "scsi-capacity" => f.add_scsi_capacity(zgriptor.scsi.Capacity16.decode(raw)?)
         _ => fail Fault { msg: "facts does not take the type $kind", usage: true }
     }
 }
 
-priv fn collect(parts: Vec<Part>) -> pricolici.DriveFacts fails { pricolici.DecodeError, Fault } {
-    let f = pricolici.DriveFacts.new()
-    let data: Option<pricolici.ata.SmartData> = .None
-    let limits: Option<pricolici.ata.SmartThresholds> = .None
+priv fn collect(parts: Vec<Part>) -> zgriptor.DriveFacts fails { zgriptor.DecodeError, Fault } {
+    let f = zgriptor.DriveFacts.new()
+    let data: Option<zgriptor.ata.SmartData> = .None
+    let limits: Option<zgriptor.ata.SmartThresholds> = .None
     for p in parts {
         match p.kind {
-            "ata-smart" => { data = .Some(pricolici.ata.SmartData.decode(p.raw)?) }
-            "ata-thresholds" => { limits = .Some(pricolici.ata.SmartThresholds.decode(p.raw)?) }
+            "ata-smart" => { data = .Some(zgriptor.ata.SmartData.decode(p.raw)?) }
+            "ata-thresholds" => { limits = .Some(zgriptor.ata.SmartThresholds.decode(p.raw)?) }
             _ => add_part(mut f, p.kind, p.raw)?
         }
     }
@@ -157,7 +157,7 @@ priv fn collect(parts: Vec<Part>) -> pricolici.DriveFacts fails { pricolici.Deco
     f
 }
 
-pub fn dump_parts(parts: Vec<Part>) -> Doc fails { pricolici.DecodeError, Fault } {
+pub fn dump_parts(parts: Vec<Part>) -> Doc fails { zgriptor.DecodeError, Fault } {
     let d = Doc.new()
     d.text("structure", "facts")
     dump_facts(mut d, collect(parts)?)
@@ -178,7 +178,7 @@ priv fn only_in(mut out: Vec<str>, side: str, these: Vec<Part>, others: Vec<Part
     }
 }
 
-pub fn dump_compare(before: Vec<Part>, after: Vec<Part>) -> Doc fails { pricolici.DecodeError, Fault } {
+pub fn dump_compare(before: Vec<Part>, after: Vec<Part>) -> Doc fails { zgriptor.DecodeError, Fault } {
     let one_sided: Vec<str> = []
     only_in(mut one_sided, "before", before, after)
     only_in(mut one_sided, "after", after, before)
@@ -204,7 +204,7 @@ priv fn count(text: str) -> u64 fails { Fault } {
 }
 
 pub fn dump_sample(blocks: u64, read: u64, one_in: u64) -> Doc fails { Fault } {
-    let limit = pricolici.leftover_limit(blocks, read, one_in) ?? {
+    let limit = zgriptor.leftover_limit(blocks, read, one_in) ?? {
         fail Fault { msg: "READ must be from 1 to BLOCKS, and ONE_IN at least 2", usage: true }
     }
     let d = Doc.new()
@@ -284,7 +284,7 @@ pub fn main() -> u8 {
             0
         } catch {
             Fault { msg, usage } => {
-                std.sys.Stdio.eprintln("pricolici-dump: $msg")
+                std.sys.Stdio.eprintln("zgriptor-dump: $msg")
                 if usage { std.sys.Stdio.eprintln(USAGE) }
                 if usage { 2 } else { 1 }
             }

@@ -1,4 +1,4 @@
-namespace pricolici.ata
+namespace zgriptor.ata
 
 /// HEURISTIC: the usual meaning of an attribute ID. No standard assigns these; every vendor may
 /// use an ID for something else, and the same ID differs between models. The table holds only

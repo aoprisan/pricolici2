@@ -1,4 +1,4 @@
-namespace pricolici.nvme
+namespace zgriptor.nvme
 
 /// Length of the Sanitize Status log page (LID 81h). Base 2.4, Figure 312.
 pub const SANITIZE_SIZE: u64 = 512
@@ -58,7 +58,7 @@ pub struct SanitizeStatus {
     pub progress_raw: u16
     /// Bytes 01:00 (SPROG): parts of 65,536 done. A value only while a sanitize is in progress
     /// and not in media verification; at other times the field holds FFFFh.
-    pub progress: pricolici.Reported<u16>
+    pub progress: zgriptor.Reported<u16>
     /// Bytes 03:02 (SSTAT), all bits.
     pub status_raw: u16
     /// SSTAT bits 07:03 (OPC): overwrite passes completed.
@@ -78,24 +78,24 @@ pub struct SanitizeStatus {
     /// Bits 02:00 (SANACT) of that dword: the method. Base 2.4, Figure 451.
     pub method: SanitizeMethod
     /// Bytes 11:08 (ETO), for 16 passes.
-    pub overwrite_seconds: pricolici.Reported<u32>
+    pub overwrite_seconds: zgriptor.Reported<u32>
     /// Bytes 15:12 (ETBE).
-    pub block_erase_seconds: pricolici.Reported<u32>
+    pub block_erase_seconds: zgriptor.Reported<u32>
     /// Bytes 19:16 (ETCE).
-    pub crypto_erase_seconds: pricolici.Reported<u32>
+    pub crypto_erase_seconds: zgriptor.Reported<u32>
     /// Bytes 23:20 (ETODMM), with no-deallocate media modification.
-    pub overwrite_no_deallocate_seconds: pricolici.Reported<u32>
+    pub overwrite_no_deallocate_seconds: zgriptor.Reported<u32>
     /// Bytes 27:24 (ETBENMM), with no-deallocate media modification.
-    pub block_erase_no_deallocate_seconds: pricolici.Reported<u32>
+    pub block_erase_no_deallocate_seconds: zgriptor.Reported<u32>
     /// Bytes 31:28 (ETCENMM), with no-deallocate media modification.
-    pub crypto_erase_no_deallocate_seconds: pricolici.Reported<u32>
+    pub crypto_erase_no_deallocate_seconds: zgriptor.Reported<u32>
     /// Byte 36 bits 3:0 (SANS).
     pub phase: SanitizePhase
     /// Byte 36 bits 7:4 (FAILS): where it failed. `Idle` unless `state` is `Failed`.
     pub failed_phase: SanitizePhase
 }
 
-priv fn estimate(raw: [u8], at: u64) -> pricolici.Reported<u32> {
+priv fn estimate(raw: [u8], at: u64) -> zgriptor.Reported<u32> {
     let seconds = std.bytes.load_u32_le(raw, at)
     if seconds == 0xffff_ffff { .NotReported } else { .Value(seconds) }
 }
@@ -113,7 +113,7 @@ priv fn sanitize_phase(raw: u8) -> SanitizePhase {
     }
 }
 
-pub fn SanitizeStatus.decode(raw: [u8]) -> SanitizeStatus fails { pricolici.DecodeError } {
+pub fn SanitizeStatus.decode(raw: [u8]) -> SanitizeStatus fails { zgriptor.DecodeError } {
     if raw.len() < SANITIZE_SIZE { fail .Short { need: SANITIZE_SIZE, got: raw.len() } }
     let status_raw = std.bytes.load_u16_le(raw, 2)
     let s = status_raw.to_u64()
@@ -134,10 +134,10 @@ pub fn SanitizeStatus.decode(raw: [u8]) -> SanitizeStatus fails { pricolici.Deco
         progress: if running { .Value(progress_raw) } else { .NotReported }
         status_raw
         overwrite_passes: ((s >> 3) & 0x1f).to_u8()
-        global_data_erased: pricolici.has_bit(s, 8)
-        verification_canceled: pricolici.has_bit(s, 9)
-        namespace_data_erased: pricolici.has_bit(s, 10)
-        purged: pricolici.has_bit(s, 11)
+        global_data_erased: zgriptor.has_bit(s, 8)
+        verification_canceled: zgriptor.has_bit(s, 9)
+        namespace_data_erased: zgriptor.has_bit(s, 10)
+        purged: zgriptor.has_bit(s, 11)
         command_dword_10: std.bytes.load_u32_le(raw, 4)
         method: match raw[4] & 7 {
             2 => .BlockErase
